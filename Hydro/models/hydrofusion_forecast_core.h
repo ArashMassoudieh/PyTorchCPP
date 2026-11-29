@@ -1,5 +1,8 @@
 #pragma once
 #include "hydro_run_types.h"
+#include "../experiments/gistohq_sligo/hydrofusion_shared_log_scale.h"
+#include <limits>
+#include "../experiments/gistohq_sligo/hydrofusion_reference_recipe.h"
 #include "hydrofusion_checkpoint_policy.h"
 #include "hydrofusion_training_order.h"
 #include "hydrofusion_forecast_modes.h"
@@ -30,6 +33,8 @@ inline TargetMode forecastTargetMode(const HydroRunConfig& c){
     throw std::invalid_argument("Unknown forecast target mode.");
 }
 inline void validateForecastConfig(const HydroRunConfig& c,const std::string& name){
+    if(!std::isfinite(c.hydrofusion_hidden_dropout)||c.hydrofusion_hidden_dropout<0||c.hydrofusion_hidden_dropout>.8)throw std::invalid_argument("Invalid forecast hidden dropout.");
+    if(forecastRecipeV10(c)&&(!c.hydrofusion_development_only||!forecastRecipeV5(c)||name=="pinn_causal_forecast"))throw std::invalid_argument("Hidden dropout requires development-only neural rain recipe.");
     validateForecastCheckpointPolicy(c.hydrofusion_checkpoint_selection);
     if(c.shuffle_training&&(name=="pinn_causal_forecast"||c.random_seed<0))throw std::invalid_argument("Seeded window order requires a neural forecast and nonnegative seed.");
     if(name=="pinn_causal_forecast"&&c.hydrofusion_checkpoint_selection!="best_validation_v1")throw std::invalid_argument("Fixed checkpoint selection requires a neural forecast.");
@@ -39,7 +44,11 @@ inline void validateForecastConfig(const HydroRunConfig& c,const std::string& na
        (!native && (!c.hydrofusion_native_manifest_path.empty()||!c.hydrofusion_native_manifest_sha256.empty())))
         throw std::invalid_argument("Extended forecasts require explicit synthetic verification OR a pinned prepared native manifest, and reject legacy package/CSV training.");
     validateSplitCutoffs({c.train_end_x,c.validation_end_x,c.test_end_x});forecastTargetMode(c);
+    validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
     const bool context=forecastRecipeV4(c);validateRainConfig(c);
+    if(!std::isfinite(c.weight_decay)||c.weight_decay<0)throw std::invalid_argument("Invalid forecast weight decay.");
+    if(forecastRecipeV8(c)&&(!forecastRecipeV5(c)||!c.hydrofusion_development_only||name=="pinn_causal_forecast"))throw std::invalid_argument("AdamW forecast requires development-only neural rain recipe.");
+    if(forecastRecipeV7(c)&&(!forecastRecipeV5(c)||!c.hydrofusion_development_only||name=="pinn_causal_forecast"))throw std::invalid_argument("Shared-log objective requires a development-only neural rain recipe.");
     if(c.hydrofusion_development_only&&!context&&!forecastRecipeV5(c))throw std::invalid_argument("Development-only scope requires explicit v4 recipe.");
     if(context){
         if(!validContextRecipe(c.hydrofusion_context_recipe)||name=="pinn_causal_forecast"||!forecastRecipeV3(c)||c.hydrofusion_target_mode!="log_residual")throw std::invalid_argument("Context recipes require neural valid-time physical profile and log-residual target.");
@@ -49,11 +58,11 @@ inline void validateForecastConfig(const HydroRunConfig& c,const std::string& na
         if(isRecurrentForecast(name)&&c.hydrofusion_history_hours!="0")throw std::invalid_argument("LSTM uses sequence length, not FFN sparse history.");
     }else if(c.hydrofusion_history_hours!="0")throw std::invalid_argument("History selection requires explicit v4 context recipe.");
     if(c.use_time_lagged_ffn||c.input_lags_csv!="1")throw std::invalid_argument("Legacy FFN lag settings do not apply to forecast recipes; use hydrofusion_history_hours.");
-    if((!context&&c.lstm_sequence_length!=24)||c.activation!="tanh"||c.normalization!="standardize"||c.optimizer!="adam"||
-       c.weight_decay!=0||c.physics_weight!=0||c.epochs<1||c.batch_size<1||!std::isfinite(c.learning_rate)||c.learning_rate<=0)
+    if((!context&&c.lstm_sequence_length!=24)||c.activation!="tanh"||c.normalization!="standardize"||(c.optimizer!="adam"&&!forecastRecipeV8(c))||
+       (!forecastRecipeV8(c)&&c.weight_decay!=0)||c.physics_weight!=0||c.epochs<1||c.batch_size<1||!std::isfinite(c.learning_rate)||c.learning_rate<=0)
         throw std::invalid_argument("Forecast prototype requires 24 steps, tanh, standardize, Adam and positive training settings.");
     forecastHidden(c);
-    if(c.hydrofusion_objective!="log_mse_v1"&&c.hydrofusion_objective!="log_flow_mse_v2")throw std::invalid_argument("Unknown forecast objective.");
+    if(c.hydrofusion_objective!="log_mse_v1"&&!forecastUsesFlowObjective(c))throw std::invalid_argument("Unknown forecast objective.");
     if(c.hydrofusion_ffn_activation!="tanh"&&c.hydrofusion_ffn_activation!="silu")throw std::invalid_argument("Unknown forecast FFN activation.");
     if((isRecurrentForecast(name)||name=="pinn_causal_forecast")&&c.hydrofusion_ffn_activation!="tanh")throw std::invalid_argument("SiLU option requires a forecast FFN.");
     if(name=="pinn_causal_forecast"&&c.hydrofusion_objective!="log_mse_v1")throw std::invalid_argument("Physical-only reference has no learned objective.");
@@ -69,8 +78,9 @@ inline void validateForecastConfig(const HydroRunConfig& c,const std::string& na
     }
 }
 struct ForecastNetImpl:torch::nn::Module {
-    bool recurrent;int channels;std::vector<int64_t> history;HydroLSTM lstm{nullptr};torch::nn::Sequential ffn;
-    ForecastNetImpl(bool sequence,int hidden,bool silu=false,int width=20,std::vector<int64_t> offsets={0}):recurrent(sequence),channels(width),history(std::move(offsets)){
+    bool recurrent;bool siluActivation;double hiddenDropout;int channels;std::vector<int64_t> history;HydroLSTM lstm{nullptr};torch::nn::Sequential ffn;
+    ForecastNetImpl(bool sequence,int hidden,bool silu=false,int width=20,std::vector<int64_t> offsets={0},double dropout=0.):recurrent(sequence),siluActivation(silu),hiddenDropout(dropout),channels(width),history(std::move(offsets)){
+        if(!std::isfinite(dropout)||dropout<0||dropout>.8)throw std::invalid_argument("Invalid hidden dropout probability.");
         if((width!=20&&width!=21&&width!=25&&width!=26)||history.empty())throw std::invalid_argument("Invalid forecast network layout.");
         if(sequence&&silu)throw std::invalid_argument("FFN activation cannot change LSTM semantics.");
         if(sequence){lstm=HydroLSTM(width,hidden,1,1);register_module("lstm",lstm);}
@@ -80,13 +90,23 @@ struct ForecastNetImpl:torch::nn::Module {
             register_module("ffn",ffn);
         }
     }
+    torch::Tensor forwardFfn(const torch::Tensor& x){
+        if(hiddenDropout==0)return ffn->forward(x);
+        auto hidden=ffn->at<torch::nn::LinearImpl>(0).forward(x);
+        hidden=siluActivation?torch::silu(hidden):torch::tanh(hidden);
+        return ffn->at<torch::nn::LinearImpl>(2).forward(torch::dropout(hidden,hiddenDropout,is_training()));
+    }
     torch::Tensor forward(const torch::Tensor& x){
         if(x.dim()!=3||x.size(2)!=channels)throw std::invalid_argument("Forecast feature shape mismatch.");
-        if(recurrent)return lstm->forward(x);
-        if(history.size()==1&&history[0]==0)return ffn->forward(x.select(1,x.size(1)-1));
+        if(recurrent){
+            if(hiddenDropout==0)return lstm->forward(x);
+            auto output=std::get<0>(lstm->lstm->forward(x));
+            return lstm->fc->forward(torch::dropout(output.select(1,output.size(1)-1),hiddenDropout,is_training()));
+        }
+        if(history.size()==1&&history[0]==0)return forwardFfn(x.select(1,x.size(1)-1));
         std::vector<torch::Tensor> values;
         for(auto h:history){if(h<0||h>=x.size(1))throw std::invalid_argument("Incomplete FFN history.");values.push_back(x.select(1,x.size(1)-1-h));}
-        return ffn->forward(torch::cat(values,1));
+        return forwardFfn(torch::cat(values,1));
     }
 };
 TORCH_MODULE(ForecastNet);
@@ -125,6 +145,21 @@ inline torch::Tensor contextReferences(const DatasetSplit& split,const std::map<
     for(size_t i=0;i<split.originX.size();++i)values.push_back(contextReference(origin.data_ptr<double>()[i],contexts.at(split.originX[i]),c.hydrofusion_context_recipe));
     return torch::tensor(values,torch::kFloat64).reshape({-1,1});
 }
+inline torch::Tensor selectedForecastReference(const DatasetSplit& split,const std::vector<HourlyRow>& rows,
+    const std::map<int64_t,CausalPhysicalOriginContext>& contexts,const std::map<int64_t,double>& physics,
+    const HydroRunConfig& c,const std::string& approach,const std::map<int64_t,PreissueRain>& rain,double qref=std::numeric_limits<double>::quiet_NaN()){
+    if(forecastRecipeV11(c)){
+        if(!torch::isfinite(split.originQ).all().item<bool>()||(split.originQ<0).any().item<bool>())throw std::invalid_argument("Invalid physics-feature origin discharge.");
+        return split.originQ.clone();
+    }
+    if(forecastRecipeV9(c)){
+        std::vector<double> values;auto origin=split.originQ.contiguous();
+        for(size_t i=0;i<split.originX.size();++i)values.push_back(reliabilityAnchoredReference(origin.data_ptr<double>()[i],qref,contexts.at(split.originX[i])).value);
+        return torch::tensor(values,torch::kFloat64).reshape({-1,1});
+    }
+    if(forecastRecipeV6(c))return torch::tensor(observedStateReferences(rows,rain,split.originX,observedStateReferenceParameters()),torch::kFloat64).reshape({-1,1});
+    return forecastRecipeV4(c)?contextReferences(split,contexts,c):forecastReference(split,physics,isPhysicalForecast(approach));
+}
 inline torch::Tensor forecastTargets(const DatasetSplit& split,TargetMode mode,double qref,const torch::Tensor& reference){
     std::vector<double> values;auto refs=reference.contiguous();
     for(size_t i=0;i<split.observedTargetQ.size();++i)values.push_back(computeTrainingTarget(mode,refs.data_ptr<double>()[i],split.observedTargetQ[i],qref));
@@ -155,17 +190,24 @@ inline double forecastFlowScale(const DatasetSplit& train,const SplitCutoffs& cu
 }
 inline torch::Tensor forecastObjective(const HydroRunConfig& c,const torch::Tensor& predictedStandardized,
     const torch::Tensor& targetStandardized,const TensorScaler& ys,const torch::Tensor& reference,
-    const torch::Tensor& observed,double qref,double trainingScale){
+    const torch::Tensor& observed,double qref,double trainingScale,double commonLogScale=std::numeric_limits<double>::quiet_NaN()){
     // Exact old computation for every default/v1 run.
     auto logLoss=torch::mse_loss(predictedStandardized,targetStandardized);
     if(c.hydrofusion_objective=="log_mse_v1")return logLoss;
-    if(c.hydrofusion_objective!="log_flow_mse_v2"||!std::isfinite(trainingScale)||trainingScale<=0)throw std::invalid_argument("Invalid flow-aware objective/scale.");
+    if(!forecastUsesFlowObjective(c)||!std::isfinite(trainingScale)||trainingScale<=0)throw std::invalid_argument("Invalid flow-aware objective/scale.");
     validateQRef(qref);
     if(predictedStandardized.dim()!=2||predictedStandardized.size(1)!=1||predictedStandardized.sizes()!=targetStandardized.sizes()||
        predictedStandardized.sizes()!=reference.sizes()||reference.sizes()!=observed.sizes()||observed.numel()==0||
        !torch::isfinite(observed).all().item<bool>()||!torch::isfinite(reference).all().item<bool>()||
        !torch::isfinite(predictedStandardized).all().item<bool>()||!torch::isfinite(targetStandardized).all().item<bool>()||
        (observed<0).any().item<bool>()||(reference<0).any().item<bool>())throw std::invalid_argument("Invalid flow-aware loss tensors.");
+    if(forecastRecipeV7(c)){
+        if(!std::isfinite(commonLogScale)||commonLogScale<=0)throw std::invalid_argument("Missing TRAIN-only shared log scale.");
+        const auto state=ys.exportState();
+        if(state.scale.size()!=1||!std::isfinite(state.scale[0])||state.scale[0]<=0)throw std::invalid_argument("Scalar target scale required.");
+        const auto error=(predictedStandardized.to(torch::kFloat64)-targetStandardized.to(torch::kFloat64))*(state.scale[0]/commonLogScale);
+        logLoss=error.square().mean();
+    }
     auto z=ys.inverseTransform(predictedStandardized).to(torch::kFloat64);
     if(forecastTargetMode(c)==TargetMode::LogResidual)z=z+torch::log1p(reference.to(torch::kFloat64)/qref);
     auto flow=torch::clamp_min(torch::expm1(z)*qref,0.);
@@ -176,6 +218,35 @@ inline torch::Tensor forecastObjective(const HydroRunConfig& c,const torch::Tens
     return .5*logLoss.to(torch::kFloat64)+.5*error.square().mean();
 }
 inline torch::Tensor recipeTensor(const HydroRunConfig& c,const std::string& name){
+    if(forecastRecipeV11(c)){
+        validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
+        auto old=c;old.hydrofusion_reference_recipe="legacy_reference_v1";
+        return torch::cat({recipeTensor(old,name),torch::tensor({13.,1.},torch::kFloat64)});
+    }
+    if(forecastRecipeV10(c)){
+        if(!std::isfinite(c.hydrofusion_hidden_dropout)||c.hydrofusion_hidden_dropout<0||c.hydrofusion_hidden_dropout>.8)throw std::invalid_argument("Invalid dropout recipe.");
+        auto old=c;old.hydrofusion_hidden_dropout=0.;
+        return torch::cat({recipeTensor(old,name),torch::tensor({12.,1.,c.hydrofusion_hidden_dropout},torch::kFloat64)});
+    }
+    if(forecastRecipeV9(c)){
+        validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
+        auto old=c;old.hydrofusion_reference_recipe="legacy_reference_v1";
+        return torch::cat({recipeTensor(old,name),torch::tensor({11.,1.},torch::kFloat64)});
+    }
+    if(forecastRecipeV8(c)){
+        if(!std::isfinite(c.weight_decay)||c.weight_decay<0)throw std::invalid_argument("Invalid AdamW recipe decay.");
+        auto old=c;old.optimizer="adam";old.weight_decay=0.;
+        return torch::cat({recipeTensor(old,name),torch::tensor({10.,1.,c.weight_decay},torch::kFloat64)});
+    }
+    if(forecastRecipeV7(c)){
+        auto old=c;old.hydrofusion_objective="log_flow_mse_v2";
+        return torch::cat({recipeTensor(old,name),torch::tensor({9.,1.},torch::kFloat64)});
+    }
+    if(forecastRecipeV6(c)){
+        validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
+        auto old=c;old.hydrofusion_reference_recipe="legacy_reference_v1";
+        return torch::cat({recipeTensor(old,name),torch::tensor({8.,1.,.1,.05,.7,1.},torch::kFloat64)});
+    }
     validateForecastCheckpointPolicy(c.hydrofusion_checkpoint_selection);
     if(c.shuffle_training){
         if(name=="pinn_causal_forecast"||c.random_seed<0)throw std::invalid_argument("Invalid seeded window recipe.");

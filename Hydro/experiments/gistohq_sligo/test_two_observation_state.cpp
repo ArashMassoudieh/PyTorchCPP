@@ -1,0 +1,10 @@
+#include "hydrofusion_two_observation_state.h"
+#include <iostream>
+using namespace hydrofusion;
+int main(){int n=0;auto check=[&](bool ok){if(!ok)throw std::runtime_error("Two-observation assertion");++n;};
+ CausalPhysicsParams p{1.,.1,.7,1.};HourlyRow row;row.x=100;row.discharge_valid=row.all_forcings_valid=true;row.rainfall_valid_end_x=99;row.rainfall_release_x=100;row.precipitation_mm_per_hour=.3;row.pet_mm_per_hour=.02;PreissueRain rain{100,kRainEpochSeconds+100*3600-600,kRainEpochSeconds+100*3600-540,.2,1.};
+ ReservoirLedger known;known.fastStorage=2.;known.slowStorage=3.;known.inputVolume=5.;double previous=stepCausalReservoirHourMean(known,.28,p);row.observed_runoff_mm_per_hour=stepCausalReservoirHourMean(known,.18,p);double expected=stepCausalReservoirHourMean(known,.18,p);HourlyRow before=row;before.x=99;before.observed_runoff_mm_per_hour=previous;auto result=twoObservationStateAnalysis(row,before,rain,p);check(std::abs(result.nextMean-expected)<1e-12);check(result.observationSse<1e-24);check(std::abs(result.analysisWater-5.)<1e-12);check(std::abs(result.ledger.inputVolume-result.ledger.outflowVolume-result.ledger.fastStorage-result.ledger.slowStorage)<1e-12);
+ row.observed_runoff_mm_per_hour=0;before.observed_runoff_mm_per_hour=0;auto boundary=twoObservationStateAnalysis(row,before,rain,p);check(std::isfinite(boundary.nextMean)&&boundary.nextMean>=0);check(boundary.ledger.fastStorage>=0&&boundary.ledger.slowStorage>=0);
+ for(int bad=0;bad<7;++bad){auto r=row;auto prev=before;auto w=rain;auto params=p;if(bad==0)prev.observed_runoff_mm_per_hour=std::numeric_limits<double>::quiet_NaN();if(bad==1)r.x=kSealStartX;if(bad==2)w.release=kRainEpochSeconds+101*3600;if(bad==3)params.slow=params.fast;if(bad==4)prev.x=row.x+1;if(bad==5)prev.discharge_valid=false;if(bad==6)r.rainfall_release_x=-1;bool rejected=false;try{twoObservationStateAnalysis(r,prev,w,params);}catch(const std::invalid_argument&){rejected=true;}check(rejected);}
+ std::cout<<"PASS "<<n<<" state analysis checks\n";
+}

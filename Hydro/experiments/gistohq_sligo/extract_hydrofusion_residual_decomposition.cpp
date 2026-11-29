@@ -34,7 +34,7 @@ int main(int argc,char** argv){try{
     const auto& model=artifacts.models.at(approach);std::string raw(model.bytes.begin(),model.bytes.end());std::istringstream bytes(raw);
     torch::serialize::InputArchive archive,weights;archive.load_from(bytes);
     ForecastNet net{nullptr};
-    if(!physicalOnly){archive.read("weights",weights);net=ForecastNet(isRecurrentForecast(approach),forecastHidden(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length));net->load(weights);net->eval();}
+    if(!physicalOnly){archive.read("weights",weights);net=ForecastNet(isRecurrentForecast(approach),forecastHidden(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length),c.hydrofusion_hidden_dropout);net->load(weights);net->eval();}
     TensorScaler xs,ys;
     if(!physicalOnly){xs.importState(artifacts.scalers.at(approach).input);ys.importState(artifacts.scalers.at(approach).target);}
     std::map<int64_t,double> physics;
@@ -44,7 +44,7 @@ int main(int argc,char** argv){try{
     if(!physicalOnly){
         TensorScaler expectedX,expectedY;
         expectedX.fit(data.train.x,"standardize");
-        const auto reference=forecastRecipeV4(c)?contextReferences(data.train,contexts,c):forecastReference(data.train,physics,isPhysicalForecast(approach));
+        const auto reference=selectedForecastReference(data.train,rows,contexts,physics,c,approach,rain,data.qRef);
         expectedY.fit(forecastTargets(data.train,forecastTargetMode(c),metadata.qRef,reference),"standardize");
         auto same=[](const HydroScalerState& a,const HydroScalerState& b){return a.method==b.method && a.shape==b.shape && a.offset==b.offset && a.scale==b.scale;};
         if(!same(expectedX.exportState(),artifacts.scalers.at(approach).input) || !same(expectedY.exportState(),artifacts.scalers.at(approach).target))
@@ -57,7 +57,7 @@ int main(int argc,char** argv){try{
     }
     torch::NoGradGuard guard;
     auto predict=[&](const DatasetSplit& split){
-        auto reference=(forecastRecipeV4(c)?contextReferences(split,contexts,c):forecastReference(split,physics,isPhysicalForecast(approach))).contiguous();
+        auto reference=(selectedForecastReference(split,rows,contexts,physics,c,approach,rain,data.qRef)).contiguous();
         if(physicalOnly)return std::vector<double>(reference.data_ptr<double>(),reference.data_ptr<double>()+reference.numel());
         return forecastReconstruct(forecastTargetMode(c),ys.inverseTransform(net->forward(xs.transform(split.x))),reference,metadata.qRef);
     };
@@ -82,7 +82,7 @@ int main(int argc,char** argv){try{
     const auto validation=predict(data.validation);
     std::ofstream output(argv[2]);if(!output)throw std::runtime_error("Cannot create validation CSV.");
     if(physicalOnly||forecastTargetMode(c)!=TargetMode::LogResidual||!isPhysicalForecast(approach))throw std::invalid_argument("Neural log-residual physical forecast required");
-    auto reference=(forecastRecipeV4(c)?contextReferences(data.validation,contexts,c):forecastReference(data.validation,physics,true)).contiguous();
+    auto reference=(selectedForecastReference(data.validation,rows,contexts,physics,c,approach,rain,data.qRef)).contiguous();
     auto latent=ys.inverseTransform(net->forward(xs.transform(data.validation.x))).to(torch::kFloat64).contiguous();
     output<<"target_x,observed,reference,predicted,learned_log_delta,required_log_delta,physical_correction,required_physical_correction,clipped\n"<<std::setprecision(17);
     for(size_t i=0;i<validation.size();++i){

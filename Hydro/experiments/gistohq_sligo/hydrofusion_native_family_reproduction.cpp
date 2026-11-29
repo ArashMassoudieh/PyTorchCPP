@@ -33,7 +33,7 @@ int main(int argc,char** argv){try{
     const auto& model=artifacts.models.at(approach);std::string raw(model.bytes.begin(),model.bytes.end());std::istringstream bytes(raw);
     torch::serialize::InputArchive archive,weights;archive.load_from(bytes);
     ForecastNet net{nullptr};
-    if(!physicalOnly){archive.read("weights",weights);net=ForecastNet(isRecurrentForecast(approach),forecastHidden(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length));net->load(weights);net->eval();}
+    if(!physicalOnly){archive.read("weights",weights);net=ForecastNet(isRecurrentForecast(approach),forecastHidden(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length),c.hydrofusion_hidden_dropout);net->load(weights);net->eval();}
     TensorScaler xs,ys;
     if(!physicalOnly){xs.importState(artifacts.scalers.at(approach).input);ys.importState(artifacts.scalers.at(approach).target);}
     std::map<int64_t,double> physics;
@@ -43,20 +43,25 @@ int main(int argc,char** argv){try{
     if(!physicalOnly){
         TensorScaler expectedX,expectedY;
         expectedX.fit(data.train.x,"standardize");
-        const auto reference=forecastRecipeV4(c)?contextReferences(data.train,contexts,c):forecastReference(data.train,physics,isPhysicalForecast(approach));
+        const auto reference=selectedForecastReference(data.train,rows,contexts,physics,c,approach,rain,data.qRef);
         expectedY.fit(forecastTargets(data.train,forecastTargetMode(c),metadata.qRef,reference),"standardize");
         auto same=[](const HydroScalerState& a,const HydroScalerState& b){return a.method==b.method && a.shape==b.shape && a.offset==b.offset && a.scale==b.scale;};
         if(!same(expectedX.exportState(),artifacts.scalers.at(approach).input) || !same(expectedY.exportState(),artifacts.scalers.at(approach).target))
             throw std::runtime_error("Archived scalers differ from training-only eligible support.");
-        if(c.hydrofusion_objective=="log_flow_mse_v2"){
+        if(forecastUsesFlowObjective(c)){
             torch::Tensor scale;archive.read("training_flow_scale",scale);
             if(scale.scalar_type()!=torch::kFloat64 || scale.numel()!=1 || scale.item<double>()!=forecastFlowScale(data.train,{c.train_end_x,c.validation_end_x,c.test_end_x},c.lstm_sequence_length))
                 throw std::runtime_error("Archived flow scale differs from training-only eligible support.");
         }
     }
+    if(forecastRecipeV7(c)){
+        torch::Tensor recorded;archive.read("training_log_scale",recorded);
+        const double expected=sharedTrainingLogDischargeScale(data.train.originX,data.train.targetX,data.train.observedTargetQ,{c.train_end_x,c.validation_end_x,c.test_end_x},metadata.qRef,c.lstm_sequence_length);
+        if(recorded.scalar_type()!=torch::kFloat64||recorded.numel()!=1||!std::isfinite(recorded.item<double>())||std::abs(recorded.item<double>()-expected)>1e-12)throw std::runtime_error("Shared log scale differs from TRAIN-only support.");
+    }
     torch::NoGradGuard guard;
     auto predict=[&](const DatasetSplit& split){
-        auto reference=(forecastRecipeV4(c)?contextReferences(split,contexts,c):forecastReference(split,physics,isPhysicalForecast(approach))).contiguous();
+        auto reference=(selectedForecastReference(split,rows,contexts,physics,c,approach,rain,data.qRef)).contiguous();
         if(physicalOnly)return std::vector<double>(reference.data_ptr<double>(),reference.data_ptr<double>()+reference.numel());
         return forecastReconstruct(forecastTargetMode(c),ys.inverseTransform(net->forward(xs.transform(split.x))),reference,metadata.qRef);
     };

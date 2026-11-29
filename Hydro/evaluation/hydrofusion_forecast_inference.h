@@ -32,6 +32,11 @@ public:
         auto metadata=reloadHydroFusionMetadata((std::filesystem::path(directory)/"hydrofusion_metadata.txt").string());
         validateMetadataBoundToBundle(metadata,model->second.sha256,sha256File((std::filesystem::path(directory)/"scalers.csv").string()));
         mode_=forecastTargetMode(config_);qref_=metadata.qRef;
+        if(forecastRecipeV6(config_)){
+            std::ifstream schema(std::filesystem::path(directory)/"hydrofusion_reference_schema.txt",std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(schema)),std::istreambuf_iterator<char>());
+            if(text!=referenceRecipeSchema(config_.hydrofusion_reference_recipe))throw std::invalid_argument("Observed-state reference schema mismatch.");
+        }
         if(forecastRecipeV4(config_)){
             std::ifstream schema(std::filesystem::path(directory)/"hydrofusion_context_schema.txt",std::ios::binary);
             const std::string text((std::istreambuf_iterator<char>(schema)),std::istreambuf_iterator<char>());
@@ -44,16 +49,20 @@ public:
         checkpoint.read("recipe",recipe);checkpoint.read("qref",qref);
         if(!torch::equal(recipe,recipeTensor(config_,approach_))||qref.numel()!=1||qref.item<double>()!=qref_)
             throw std::invalid_argument("Forecast checkpoint recipe/scale mismatch.");
-        if(config_.hydrofusion_objective=="log_flow_mse_v2"){
+        if(forecastUsesFlowObjective(config_)){
             torch::Tensor scale;checkpoint.read("training_flow_scale",scale);
             if(scale.scalar_type()!=torch::kFloat64||scale.numel()!=1||!std::isfinite(scale.item<double>())||scale.item<double>()<=0)throw std::invalid_argument("Missing/invalid training-only physical loss scale.");
+        }
+        if(forecastRecipeV7(config_)){
+            torch::Tensor scale;checkpoint.read("training_log_scale",scale);
+            if(scale.scalar_type()!=torch::kFloat64||scale.numel()!=1||!std::isfinite(scale.item<double>())||scale.item<double>()<=0)throw std::invalid_argument("Missing/invalid TRAIN-only log loss scale.");
         }
         if(approach_=="pinn_causal_forecast"){
             if(qref_!=1||scaler->second.input.method!="none"||scaler->second.target.method!="none")throw std::invalid_argument("Physical-only baseline must not have fitted transforms.");
         }else{
             xs_.importState(scaler->second.input);ys_.importState(scaler->second.target);
             if(scaler->second.input.shape!=std::vector<int64_t>{1,1,forecastChannels(config_)}||scaler->second.target.shape!=std::vector<int64_t>{1,1})throw std::invalid_argument("Forecast scaler shape mismatch.");
-            net_=ForecastNet(isRecurrentForecast(approach_),forecastHidden(config_),config_.hydrofusion_ffn_activation=="silu",forecastChannels(config_),parseForecastHistory(config_.hydrofusion_history_hours,config_.lstm_sequence_length));torch::serialize::InputArchive weights;checkpoint.read("weights",weights);net_->load(weights);net_->eval();
+            net_=ForecastNet(isRecurrentForecast(approach_),forecastHidden(config_),config_.hydrofusion_ffn_activation=="silu",forecastChannels(config_),parseForecastHistory(config_.hydrofusion_history_hours,config_.lstm_sequence_length),config_.hydrofusion_hidden_dropout);torch::serialize::InputArchive weights;checkpoint.read("weights",weights);net_->load(weights);net_->eval();
         }
     }
     double predictAt(const std::vector<hydrofusion::HourlyRow>& supplied,int64_t origin){
@@ -86,6 +95,9 @@ public:
             for(int64_t t=0;t<split.x.size(1);++t)steps.push_back(split.x[0][t]);
             reference=contextReference(prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour,contexts.at(origin),config_.hydrofusion_context_recipe);
         }
+        if(forecastRecipeV11(config_))reference=prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour;
+        else if(forecastRecipeV9(config_))reference=reliabilityAnchoredReference(prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour,qref_,rainContexts.at(origin)).value;
+        else if(forecastRecipeV6(config_))reference=observedStateReferences(prefix,rain_,{origin},observedStateReferenceParameters()).at(0);
         torch::NoGradGuard guard;auto x=torch::stack(steps).unsqueeze(0);
         if(forecastRecipeV5(config_)){DatasetSplit split;split.x=x;split.originX={origin};addPreissueRainChannel(split,config_,rain_);x=split.x;}
         auto target=ys_.inverseTransform(net_->forward(xs_.transform(x)));

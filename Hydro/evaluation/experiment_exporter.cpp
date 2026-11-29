@@ -158,7 +158,7 @@ bool supportedApproach(const std::string& approach) {
 }
 
 bool checkpointFormatMatchesApproach(const std::string& approach, const std::string& format) {
-    if (hydrofusion::isExtendedForecast(approach)) return format == "hydrofusion-forecast-v1" || format == "hydrofusion-forecast-v2" || format == "hydrofusion-forecast-v3" || format == "hydrofusion-forecast-v4" || format == "hydrofusion-forecast-v5";
+    if (hydrofusion::isExtendedForecast(approach)) return format == "hydrofusion-forecast-v1" || format == "hydrofusion-forecast-v2" || format == "hydrofusion-forecast-v3" || format == "hydrofusion-forecast-v4" || format == "hydrofusion-forecast-v5" || format == "hydrofusion-forecast-v6" || format == "hydrofusion-forecast-v7" || format == "hydrofusion-forecast-v8" || format == "hydrofusion-forecast-v9" || format == "hydrofusion-forecast-v10" || format == "hydrofusion-forecast-v11";
     // Opt-in HydroFusion forecasting mode: reuses NeuralNetworkWrapper
     // exactly like plain "ffn", so the same checkpoint-format rule
     // applies -- see Hydro/models/ffn_hydrofusion_wrapper.cpp.
@@ -328,8 +328,10 @@ void HydroExperimentExporter::exportRun(const std::string& outputDirectory,
               << "  \"hydrofusion_native_manifest_sha256\": \"" << escapeJson(config.hydrofusion_native_manifest_sha256) << "\",\n"
               << "  \"hydrofusion_objective\": \"" << escapeJson(config.hydrofusion_objective) << "\",\n"
               << "  \"hydrofusion_ffn_activation\": \"" << escapeJson(config.hydrofusion_ffn_activation) << "\",\n"
+              << "  \"hydrofusion_hidden_dropout\": " << config.hydrofusion_hidden_dropout << ",\n"
               << "  \"hydrofusion_checkpoint_selection\": \"" << escapeJson(config.hydrofusion_checkpoint_selection) << "\",\n"
               << "  \"hydrofusion_context_recipe\": \"" << escapeJson(config.hydrofusion_context_recipe) << "\",\n"
+              << "  \"hydrofusion_reference_recipe\": \"" << escapeJson(config.hydrofusion_reference_recipe) << "\",\n"
               << "  \"hydrofusion_development_only\": " << (config.hydrofusion_development_only ? "true" : "false") << ",\n"
               << "  \"hydrofusion_history_hours\": \"" << escapeJson(config.hydrofusion_history_hours) << "\",\n"
               << "  \"hydrofusion_preissue_rain_recipe\": \"" << escapeJson(config.hydrofusion_preissue_rain_recipe) << "\",\n"

@@ -325,14 +325,27 @@ struct HydroRunConfig {
     // Defaults preserve every forecast-v1 checkpoint and its training recipe.
     std::string hydrofusion_objective = "log_mse_v1";
     std::string hydrofusion_ffn_activation = "tanh";
+    // Opt-in dropout on hidden activations before the forecast output head.
+    double hydrofusion_hidden_dropout = 0.0;
     std::string hydrofusion_checkpoint_selection = "best_validation_v1";
     bool hydrofusion_development_only = false;
     std::string hydrofusion_context_recipe = "legacy20";
+    std::string hydrofusion_reference_recipe = "legacy_reference_v1";
     std::string hydrofusion_history_hours = "0";
     std::string hydrofusion_preissue_rain_recipe = "disabled";
     std::string hydrofusion_preissue_rain_path;
     std::string hydrofusion_preissue_rain_sha256;
     std::string hydrofusion_preissue_rain_provenance_sha256;
+    // Test-only selector among controlled residual-learning fixtures (Task 2,
+    // CLAUDE_TASK2_FROZEN_PLAN_20261125.md); "default" preserves the existing
+    // buildSyntheticFixture() behavior for every current caller unchanged.
+    std::string hydrofusion_synthetic_fixture_variant = "default";
+    // HF-Q2 (CLAUDE_HF_Q1_Q4_CORRECTIONS_ROUND3_20261128.md): opt-in capture
+    // of the real pre-optimizer initial parameters into
+    // HydroRunResult::hydrofusion_initial_checkpoint. false preserves
+    // existing behavior for every current caller (no capture, no extra
+    // serialization work).
+    bool hydrofusion_capture_initial_checkpoint = false;
 };
 
 struct HydroRunResult {
@@ -389,4 +402,14 @@ struct HydroRunResult {
     // same rows, in the same order -- see hydrofusion_metadata_sidecar.h's
     // writeOriginTargetMapCsv doc comment for why both must stay explicit.
     std::vector<int64_t> hydrofusion_test_origin_x;
+    // HF-Q2 (CLAUDE_HF_Q1_Q4_CORRECTIONS_ROUND3_20261128.md): the ACTUAL
+    // pre-optimizer parameter bytes captured inside this same training run,
+    // immediately after seeded construction and before any gradient step --
+    // not a separately-reconstructed replica. Empty unless the caller opted
+    // into this capture; populated only for the neural (non-physical-only)
+    // forecast family today. Serialized the same way model_checkpoint is
+    // (torch::serialize::OutputArchive on the net's own state), so it can be
+    // reloaded with the identical code path used to reload the final
+    // checkpoint.
+    std::vector<std::uint8_t> hydrofusion_initial_checkpoint;
 };

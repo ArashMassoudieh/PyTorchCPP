@@ -114,3 +114,6 @@ Hydro/experiments/**/_*/
 
 # Local Stage B verification build/runtime; source .pro and tests remain tracked.
 /build-verify-stageb/
+
+# Local forecast acceptance binaries and generated dispatch configurations.
+/build-hf-*/

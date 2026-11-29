@@ -1,0 +1,6 @@
+#include "hydrofusion_reference_recipe.h"
+#include <iostream>
+int main(){using namespace hydrofusion;int n=0;auto valid=[&](std::string r,std::string family,std::string c,std::string rain,bool dev,bool expected){bool passed=true;try{validateReferenceRecipe(r,family,c,rain,dev);}catch(const std::exception&){passed=false;}if(passed!=expected)throw std::runtime_error("reference/context contract");++n;};
+ for(const auto& f:{"ffn_physical_forecast","lstm_physical_forecast"}){valid("reliability_anchor_v1",f,"zero25","rate_hold_v1",true,true);valid("reliability_anchor_v1",f,"anchored25","rate_hold_v1",true,true);valid("observed_state_trainselected_v1",f,"zero25","rate_hold_v1",true,false);}
+ valid("reliability_anchor_v1","ffn_causal_forecast","zero25","rate_hold_v1",true,false);valid("reliability_anchor_v1","pinn_causal_forecast","zero25","rate_hold_v1",true,false);valid("reliability_anchor_v1","ffn_physical_forecast","zero25","zero_channel_v1",true,false);valid("reliability_anchor_v1","ffn_physical_forecast","zero25","rate_hold_v1",false,false);valid("unknown","ffn_physical_forecast","zero25","rate_hold_v1",true,false);
+ std::cout<<"PASS "<<n<<" reference-only context contract checks\n";}
