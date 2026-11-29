@@ -21,7 +21,7 @@ def check(p):
  assert {(j['family'],j['seed']) for j in p['jobs'] if j['neural']}=={(f,s) for f in NEURAL for s in [42,43,44]}
  for f,h in p['pins'].items():assert digest(f)==h,f
  for j in p['jobs']:
-  c=json.loads(Path(j['config']).read_text());assert c['epochs']==50 and c['train_end_x']==6551 and c['validation_end_x']==8759 and c['hydrofusion_checkpoint_selection']=='fixed_last_epoch_v1' and c['hydrofusion_hidden_dropout']==0. and c['hydrofusion_development_only'] and not c['shuffle_training']
+  c=json.loads(Path(j['config']).read_text());assert c['epochs']==50 and c['train_end_x']==6551 and c['validation_end_x']==8759 and c['hydrofusion_checkpoint_selection']==('fixed_last_epoch_v1' if j['neural'] else 'best_validation_v1') and c['hydrofusion_hidden_dropout']==0. and c['hydrofusion_development_only'] and not c['shuffle_training']
 
 def prepare(a):
  r=a.root;r.mkdir(exist_ok=False)
@@ -37,7 +37,7 @@ def prepare(a):
   elif family in NEURAL:base=json.loads(Path(next(z for z in parent['neural_jobs'] if z['family']==family)['config']).read_text())
   else:base=json.loads(Path(parent['physical']['config']).read_text());base.update({k:params[k] for k in ['storage_coeff','lambda_decay','runoff_coeff','forcing_gain']})
   for seed in ([42,43,44] if family in NEURAL else [42]):
-   name='year1_frozen_'+family+'_s'+str(seed);c=dict(base,experiment_id=name,epochs=50,random_seed=seed,train_end_x=6551,validation_end_x=8759,hydrofusion_checkpoint_selection='fixed_last_epoch_v1',hydrofusion_hidden_dropout=0.)
+   name='year1_frozen_'+family+'_s'+str(seed);c=dict(base,experiment_id=name,epochs=50,random_seed=seed,train_end_x=6551,validation_end_x=8759,hydrofusion_checkpoint_selection='fixed_last_epoch_v1' if family in NEURAL else 'best_validation_v1',hydrofusion_hidden_dropout=0.)
    for k in ['hydrofusion_native_manifest_path','hydrofusion_native_manifest_sha256','hydrofusion_preissue_rain_path','hydrofusion_preissue_rain_sha256','hydrofusion_preissue_rain_provenance_sha256']:c[k]=template[k]
    cfg=dispatch/(name+'.json');write_new(cfg,c);batch=cfg.with_suffix('.batch');batch.write_text(f'{family} {cfg.name}\n');shutil.copy2(cfg,r/'configs'/cfg.name);shutil.copy2(batch,r/'configs'/batch.name);jobs.append(dict(name=name,family=family,seed=seed,neural=family in NEURAL,config=str(cfg),batch=str(batch)))
  files=[p for d in ['executables','configs'] for p in (r/d).rglob('*') if p.is_file()]+[r/'support.csv',m,m.parent/manifest['interval_csv'],weather,selected,Path(__file__),HERE/'verify_one_year_frozen_methods.py',HERE/'run_hydrofusion_six_fit_screen.py']+[Path(j[k]) for j in jobs for k in ['config','batch']]
