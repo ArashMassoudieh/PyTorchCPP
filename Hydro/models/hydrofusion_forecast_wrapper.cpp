@@ -4,13 +4,14 @@
 #include "../experiments/gistohq_sligo/hydrofusion_controlled_fixtures.h"
 #include "../evaluation/hydro_metrics.h"
 #include "../experiments/gistohq_sligo/hydrofusion_prepared_native_package.h"
+#include "../experiments/gistohq_sligo/hydrofusion_prepared_native_package_v4.h"
 #include <limits>
 #include <torch/optim/adamw.h>
 
 HydroRunResult HydroFusionForecastWrapper::train(const HydroRunConfig& c,const std::string& approach){
     using namespace hydrofusion;validateForecastConfig(c,approach);
-    const auto rows=c.hydrofusion_synthetic_verification?selectForecastSyntheticRows(c,c.hydrofusion_development_only?std::min<int64_t>(299,c.validation_end_x):299):loadPreparedNativePackage(c.hydrofusion_native_manifest_path,c.hydrofusion_native_manifest_sha256,c.hydrofusion_development_only?c.validation_end_x:kSealStartX-1);const auto mode=forecastTargetMode(c);
-    const auto rain=loadBoundPreissueRain(c);const auto targetMask=rainEligibleTargets(c,rain);
+    const auto rows=c.hydrofusion_synthetic_verification?selectForecastSyntheticRows(c,c.hydrofusion_development_only?std::min<int64_t>(299,c.validation_end_x):299):loadPreparedNativeForForecast(c.hydrofusion_native_manifest_path,c.hydrofusion_native_manifest_sha256,c.hydrofusion_development_only?c.validation_end_x:kSealStartX-1,forecastRecipeV12(c));const auto mode=forecastTargetMode(c);
+    const auto rain=loadBoundPreissueRain(c);const auto soil=forecastSoilFeatures(rows,rain,c);const auto targetMask=forecastTargetMask(c,rain,soil);
     auto data=prepareHydroFusionSequenceData(rows,mode,{c.train_end_x,c.validation_end_x,c.test_end_x},c.lstm_sequence_length,c.hydrofusion_development_only,forecastRecipeV5(c)?&targetMask:nullptr);
     std::map<int64_t,double> physics;if(isPhysicalForecast(approach))physics=forecastPhysicalSeries(rows,c);
     std::map<int64_t,CausalPhysicalOriginContext> contexts;
@@ -21,6 +22,7 @@ HydroRunResult HydroFusionForecastWrapper::train(const HydroRunConfig& c,const s
         if(!c.hydrofusion_development_only)addForecastContext(data.test,contexts,c,data.qRef);
     }
     if(forecastRecipeV5(c)){addPreissueRainChannel(data.train,c,rain);addPreissueRainChannel(data.validation,c,rain);}
+    if(forecastRecipeV12(c)){addSoilChannels(data.train,soil,c,data.qRef);addSoilChannels(data.validation,soil,c,data.qRef);}
     const auto trainRef=selectedForecastReference(data.train,rows,contexts,physics,c,approach,rain,data.qRef);
     const auto valRef=selectedForecastReference(data.validation,rows,contexts,physics,c,approach,rain,data.qRef);
     const auto& evaluation=c.hydrofusion_development_only?data.validation:data.test;

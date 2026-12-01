@@ -3,6 +3,7 @@
 #include "../experiments/gistohq_sligo/hydrofusion_shared_log_scale.h"
 #include <limits>
 #include "../experiments/gistohq_sligo/hydrofusion_reference_recipe.h"
+#include "../experiments/gistohq_sligo/hydrofusion_soil_feature.h"
 #include "hydrofusion_checkpoint_policy.h"
 #include "hydrofusion_training_order.h"
 #include "hydrofusion_forecast_modes.h"
@@ -45,6 +46,7 @@ inline void validateForecastConfig(const HydroRunConfig& c,const std::string& na
         throw std::invalid_argument("Extended forecasts require explicit synthetic verification OR a pinned prepared native manifest, and reject legacy package/CSV training.");
     validateSplitCutoffs({c.train_end_x,c.validation_end_x,c.test_end_x});forecastTargetMode(c);
     validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
+    if(forecastRecipeV12(c)&&(c.hydrofusion_synthetic_verification||c.hydrofusion_context_recipe!="anchored25"))throw std::invalid_argument("Soil-feature recipe requires a pinned native v4 package and anchored25 context.");
     const bool context=forecastRecipeV4(c);validateRainConfig(c);
     if(!std::isfinite(c.weight_decay)||c.weight_decay<0)throw std::invalid_argument("Invalid forecast weight decay.");
     if(forecastRecipeV8(c)&&(!forecastRecipeV5(c)||!c.hydrofusion_development_only||name=="pinn_causal_forecast"))throw std::invalid_argument("AdamW forecast requires development-only neural rain recipe.");
@@ -81,7 +83,7 @@ struct ForecastNetImpl:torch::nn::Module {
     bool recurrent;bool siluActivation;double hiddenDropout;int channels;std::vector<int64_t> history;HydroLSTM lstm{nullptr};torch::nn::Sequential ffn;
     ForecastNetImpl(bool sequence,int hidden,bool silu=false,int width=20,std::vector<int64_t> offsets={0},double dropout=0.):recurrent(sequence),siluActivation(silu),hiddenDropout(dropout),channels(width),history(std::move(offsets)){
         if(!std::isfinite(dropout)||dropout<0||dropout>.8)throw std::invalid_argument("Invalid hidden dropout probability.");
-        if((width!=20&&width!=21&&width!=25&&width!=26)||history.empty())throw std::invalid_argument("Invalid forecast network layout.");
+        if((width!=20&&width!=21&&width!=25&&width!=26&&width!=30)||history.empty())throw std::invalid_argument("Invalid forecast network layout.");
         if(sequence&&silu)throw std::invalid_argument("FFN activation cannot change LSTM semantics.");
         if(sequence){lstm=HydroLSTM(width,hidden,1,1);register_module("lstm",lstm);}
         else{
@@ -132,13 +134,42 @@ inline void addForecastContext(DatasetSplit& split,const std::map<int64_t,Causal
 }
 inline void addPreissueRainChannel(DatasetSplit& split,const HydroRunConfig& c,const std::map<int64_t,PreissueRain>& rain){
     if(!forecastRecipeV5(c))return;
-    if(split.x.dim()!=3||split.x.size(2)!=forecastChannels(c)-1)throw std::invalid_argument("Preissue rain tensor layout mismatch.");
+    if(split.x.dim()!=3||split.x.size(2)!=forecastChannels(c)-1-(forecastRecipeV12(c)?4:0))throw std::invalid_argument("Preissue rain tensor layout mismatch.");
     std::vector<double> values;
     for(auto origin:split.originX)for(int64_t h=origin-split.x.size(1)+1;h<=origin;++h){
         const auto found=rain.find(h);if(found==rain.end())throw std::invalid_argument("Missing preissue rain history.");values.push_back(rainHold(c)?found->second.rate:0.);
     }
     auto channel=torch::tensor(values,torch::kFloat64).to(torch::kFloat32).reshape({split.x.size(0),split.x.size(1),1});
     if(!torch::isfinite(channel).all().item<bool>())throw std::overflow_error("Rain channel float32 overflow.");split.x=torch::cat({split.x,channel},2);
+}
+inline std::map<int64_t,SoilFeatures> forecastSoilFeatures(const std::vector<HourlyRow>& rows,const std::map<int64_t,PreissueRain>& rain,const HydroRunConfig& c){
+    if(!forecastRecipeV12(c))return {};
+    return dualClockSoilFeatures(rows,rain,soilFeatureParameters());
+}
+// Targets whose full history window has soil features; unknown state is never zero-filled.
+inline std::set<int64_t> soilEligibleTargets(const std::map<int64_t,SoilFeatures>& features,int64_t length){
+    std::set<int64_t> targets;
+    for(const auto& row:features){bool all=true;for(int64_t k=0;k<length;++k)if(!features.count(row.first-k)){all=false;break;}if(all)targets.insert(row.first+1);}
+    return targets;
+}
+inline std::set<int64_t> forecastTargetMask(const HydroRunConfig& c,const std::map<int64_t,PreissueRain>& rain,const std::map<int64_t,SoilFeatures>& soil){
+    auto mask=rainEligibleTargets(c,rain);
+    if(!forecastRecipeV12(c))return mask;
+    const auto soilTargets=soilEligibleTargets(soil,c.lstm_sequence_length);std::set<int64_t> both;
+    for(auto x:mask)if(soilTargets.count(x))both.insert(x);
+    return both;
+}
+inline void addSoilChannels(DatasetSplit& split,const std::map<int64_t,SoilFeatures>& features,const HydroRunConfig& c,double qref){
+    if(!forecastRecipeV12(c))return;
+    if(split.x.dim()!=3||split.x.size(2)!=forecastChannels(c)-4||split.x.size(0)!=static_cast<int64_t>(split.originX.size()))throw std::invalid_argument("Soil feature tensor layout mismatch.");
+    std::vector<double> values;
+    for(auto origin:split.originX)for(int64_t h=origin-split.x.size(1)+1;h<=origin;++h){
+        const auto found=features.find(h);if(found==features.end())throw std::invalid_argument("Missing soil feature history.");
+        const auto channels=soilFeatureChannels(found->second,qref);values.insert(values.end(),channels.begin(),channels.end());
+    }
+    auto extra=torch::tensor(values,torch::kFloat64).to(torch::kFloat32).reshape({split.x.size(0),split.x.size(1),4});
+    if(!torch::isfinite(extra).all().item<bool>())throw std::overflow_error("Soil feature float32 overflow.");
+    split.x=torch::cat({split.x,extra},2);
 }
 inline torch::Tensor contextReferences(const DatasetSplit& split,const std::map<int64_t,CausalPhysicalOriginContext>& contexts,const HydroRunConfig& c){
     std::vector<double> values;auto origin=split.originQ.contiguous();
@@ -148,7 +179,7 @@ inline torch::Tensor contextReferences(const DatasetSplit& split,const std::map<
 inline torch::Tensor selectedForecastReference(const DatasetSplit& split,const std::vector<HourlyRow>& rows,
     const std::map<int64_t,CausalPhysicalOriginContext>& contexts,const std::map<int64_t,double>& physics,
     const HydroRunConfig& c,const std::string& approach,const std::map<int64_t,PreissueRain>& rain,double qref=std::numeric_limits<double>::quiet_NaN()){
-    if(forecastRecipeV11(c)){
+    if(forecastRecipeV11(c)||forecastRecipeV12(c)){
         if(!torch::isfinite(split.originQ).all().item<bool>()||(split.originQ<0).any().item<bool>())throw std::invalid_argument("Invalid physics-feature origin discharge.");
         return split.originQ.clone();
     }
@@ -218,6 +249,13 @@ inline torch::Tensor forecastObjective(const HydroRunConfig& c,const torch::Tens
     return .5*logLoss.to(torch::kFloat64)+.5*error.square().mean();
 }
 inline torch::Tensor recipeTensor(const HydroRunConfig& c,const std::string& name){
+    if(forecastRecipeV12(c)){
+        validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
+        auto old=c;old.hydrofusion_reference_recipe="persistence_with_physics_context_v1";
+        std::vector<double> tail{14.,1.,static_cast<double>(forecastChannels(c))};
+        for(char value:soilFeatureSchema())tail.push_back(static_cast<unsigned char>(value));
+        return torch::cat({recipeTensor(old,name),torch::tensor(tail,torch::kFloat64)});
+    }
     if(forecastRecipeV11(c)){
         validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
         auto old=c;old.hydrofusion_reference_recipe="legacy_reference_v1";

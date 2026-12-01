@@ -4,6 +4,7 @@
 #include "../experiments/gistohq_sligo/hydrofusion_metadata_sidecar.h"
 #include "../dataset/hydro_checksum.h"
 #include "../models/hydrofusion_context_schema.h"
+#include "../experiments/gistohq_sligo/hydrofusion_prepared_native_package_v4.h"
 
 // Managed-bundle, raw-hourly-context inference for the five additive modes.
 // No labels/q_ref refitting and no target row are needed to predict at origin.
@@ -95,11 +96,12 @@ public:
             for(int64_t t=0;t<split.x.size(1);++t)steps.push_back(split.x[0][t]);
             reference=contextReference(prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour,contexts.at(origin),config_.hydrofusion_context_recipe);
         }
-        if(forecastRecipeV11(config_))reference=prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour;
+        if(forecastRecipeV11(config_)||forecastRecipeV12(config_))reference=prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour;
         else if(forecastRecipeV9(config_))reference=reliabilityAnchoredReference(prefix.at(*index.rowForHour(origin)).observed_runoff_mm_per_hour,qref_,rainContexts.at(origin)).value;
         else if(forecastRecipeV6(config_))reference=observedStateReferences(prefix,rain_,{origin},observedStateReferenceParameters()).at(0);
         torch::NoGradGuard guard;auto x=torch::stack(steps).unsqueeze(0);
         if(forecastRecipeV5(config_)){DatasetSplit split;split.x=x;split.originX={origin};addPreissueRainChannel(split,config_,rain_);x=split.x;}
+        if(forecastRecipeV12(config_)){const auto soil=dualClockSoilFeatures(prefix,rain_,soilFeatureParameters());DatasetSplit split;split.x=x;split.originX={origin};addSoilChannels(split,soil,config_,qref_);x=split.x;}
         auto target=ys_.inverseTransform(net_->forward(xs_.transform(x)));
         if(!torch::isfinite(target).all().item<bool>())throw std::runtime_error("Nonfinite forecast output.");
         // Preserve original double-precision Q(origin), not its rounded feature.

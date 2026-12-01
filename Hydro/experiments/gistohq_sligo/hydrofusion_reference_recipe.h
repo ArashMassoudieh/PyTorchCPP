@@ -1,10 +1,11 @@
 #pragma once
 #include "hydrofusion_observed_state_reference.h"
 #include "hydrofusion_reliability_reference.h"
+#include "hydrofusion_soil_feature.h"
 #include <string>
 namespace hydrofusion {
 inline bool observedStateReferenceRecipe(const std::string& recipe){
-    if(recipe=="legacy_reference_v1"||recipe=="reliability_anchor_v1"||recipe=="persistence_with_physics_context_v1")return false;
+    if(recipe=="legacy_reference_v1"||recipe=="reliability_anchor_v1"||recipe=="persistence_with_physics_context_v1"||recipe=="persistence_with_soil_feature_v1")return false;
     if(recipe=="observed_state_trainselected_v1")return true;
     throw std::invalid_argument("Unknown forecast reference recipe.");
 }
@@ -32,6 +33,7 @@ inline std::string referenceRecipeSchema(const std::string& recipe){
     if(recipe=="observed_state_trainselected_v1")return observedStateReferenceSchema();
     if(recipe=="reliability_anchor_v1")return "schema=hydrofusion_reference_v2\nrecipe=reliability_anchor_v1\nweight=(qref+min(origin_q,current_physical))/(qref+max(origin_q,current_physical))\nreference=max(0,origin_q+weight*(next_physical-current_physical))\nqref=training_only_positive_target_median\norigin_discharge_latency=idealized_zero\nphysical_context_inputs=unchanged\nno_continuous_water_budget_claim=true\n";
     if(recipe=="persistence_with_physics_context_v1")return "schema=hydrofusion_reference_v3\nrecipe=persistence_with_physics_context_v1\nmethod_variant=physics_feature_hybrid\nreference=exact_origin_discharge\nphysical_context_inputs=anchored25_unchanged\nqref=training_only_positive_target_median\norigin_discharge_latency=idealized_zero\nno_continuous_water_budget_claim=true\n";
+    if(recipe=="persistence_with_soil_feature_v1")return "schema=hydrofusion_reference_v4\nrecipe=persistence_with_soil_feature_v1\nmethod_variant=soil_feature_hybrid\nreference=exact_origin_discharge\nphysical_context_inputs=anchored25_unchanged\n"+soilFeatureSchema();
     throw std::invalid_argument("Reference schema requires an explicit nonlegacy recipe.");
 }
 } // namespace hydrofusion

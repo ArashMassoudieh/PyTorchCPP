@@ -55,6 +55,11 @@ struct HourlyRow {
     // Optional matched-study support, separate from actual met availability so
     // it never resets/replaces the physical model's own forcing/state stream.
     bool study_predictor_available = true;
+    // Optional second precipitation stream (continuous 24 h-delayed AORC background) used only by the
+    // soil-feature recipe (forecast v12). Absent (defaults) on every legacy row and never read by legacy code.
+    double background_precipitation_mm_per_hour = 0.0;
+    bool background_forcings_valid = false;
+    int64_t background_rainfall_valid_end_x = -1;
 };
 
 // Twenty-feature allowlist from the frozen contract, section 4. Field

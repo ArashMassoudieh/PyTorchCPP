@@ -15,6 +15,7 @@
 #include "../experiments/gistohq_sligo/hydrofusion_metadata_sidecar.h"
 #include "../models/hydrofusion_context_schema.h"
 #include "../models/hydrofusion_preissue_rain_runtime.h"
+#include "../experiments/gistohq_sligo/hydrofusion_prepared_native_package_v4.h"
 #include "../dataset/hydro_checksum.h"
 
 #include <torch/torch.h>
@@ -378,7 +379,16 @@ void exportHydroFusionSidecarForBatchJob(const fs::path& output_root, const std:
     if(!config.hydrofusion_synthetic_verification && !config.hydrofusion_native_manifest_path.empty()){
         const fs::path source(config.hydrofusion_native_manifest_path);
         if(sha256File(source.string())!=config.hydrofusion_native_manifest_sha256)throw std::runtime_error("Native source manifest changed during fit.");
-        for(const auto& pair:std::vector<std::pair<fs::path,fs::path>>{{source,bundleDir/"native_input_manifest.json"},{source.parent_path()/"intervals.csv",bundleDir/"intervals.csv"}}){
+        std::vector<std::pair<fs::path,fs::path>> nativeCopies{{source,bundleDir/"native_input_manifest.json"}};
+        if(hydrofusion::preparedNativeManifestIsDualStream(source.string())){
+            // v4 dual-stream package: the manifest binds two unchanged component packages kept in sub-directories.
+            for(const char* sub:{"main","background"}){
+                fs::create_directories(bundleDir/sub);
+                nativeCopies.push_back({source.parent_path()/sub/"native_input_manifest.json",bundleDir/sub/"native_input_manifest.json"});
+                nativeCopies.push_back({source.parent_path()/sub/"intervals.csv",bundleDir/sub/"intervals.csv"});
+            }
+        }else nativeCopies.push_back({source.parent_path()/"intervals.csv",bundleDir/"intervals.csv"});
+        for(const auto& pair:nativeCopies){
             fs::copy_file(pair.first,pair.second,fs::copy_options::none);managedPaths.push_back(pair.second);
         }
     }
@@ -393,7 +403,7 @@ void exportHydroFusionSidecarForBatchJob(const fs::path& output_root, const std:
         std::ofstream next(pending, std::ios::binary);
         next << oldManifest;
         for (const auto& path : managedPaths) {
-            next << path.filename().generic_string() << ',' << fs::file_size(path) << ',' << sha256File(path.string()) << '\n';
+            next << fs::relative(path,bundleDir).generic_string() << ',' << fs::file_size(path) << ',' << sha256File(path.string()) << '\n';
         }
         next.close();
         if (!next) throw std::runtime_error("Could not register HydroFusion bundle metadata.");

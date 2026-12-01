@@ -158,7 +158,7 @@ bool supportedApproach(const std::string& approach) {
 }
 
 bool checkpointFormatMatchesApproach(const std::string& approach, const std::string& format) {
-    if (hydrofusion::isExtendedForecast(approach)) return format == "hydrofusion-forecast-v1" || format == "hydrofusion-forecast-v2" || format == "hydrofusion-forecast-v3" || format == "hydrofusion-forecast-v4" || format == "hydrofusion-forecast-v5" || format == "hydrofusion-forecast-v6" || format == "hydrofusion-forecast-v7" || format == "hydrofusion-forecast-v8" || format == "hydrofusion-forecast-v9" || format == "hydrofusion-forecast-v10" || format == "hydrofusion-forecast-v11";
+    if (hydrofusion::isExtendedForecast(approach)) return format == "hydrofusion-forecast-v1" || format == "hydrofusion-forecast-v2" || format == "hydrofusion-forecast-v3" || format == "hydrofusion-forecast-v4" || format == "hydrofusion-forecast-v5" || format == "hydrofusion-forecast-v6" || format == "hydrofusion-forecast-v7" || format == "hydrofusion-forecast-v8" || format == "hydrofusion-forecast-v9" || format == "hydrofusion-forecast-v10" || format == "hydrofusion-forecast-v11" || format == "hydrofusion-forecast-v12";
     // Opt-in HydroFusion forecasting mode: reuses NeuralNetworkWrapper
     // exactly like plain "ffn", so the same checkpoint-format rule
     // applies -- see Hydro/models/ffn_hydrofusion_wrapper.cpp.

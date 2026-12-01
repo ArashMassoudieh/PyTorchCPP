@@ -1,5 +1,6 @@
 #include "../../evaluation/hydrofusion_forecast_inference.h"
 #include "hydrofusion_prepared_native_package.h"
+#include "hydrofusion_prepared_native_package_v4.h"
 #include <iostream>
 #include <iomanip>
 // Independent fresh-process all-family archive/scaler reload on ALL native test rows,
@@ -17,8 +18,8 @@ int main(int argc,char** argv){try{
     if(!isExtendedForecast(approach))throw std::runtime_error("Unsupported forecast family.");
     HydroFusionForecastInference predictor(artifacts,directory,approach);
     const auto& c=artifacts.experiment.config;
-    const auto rows=loadPreparedNativePackage((std::filesystem::path(directory)/"native_input_manifest.json").string(),c.hydrofusion_native_manifest_sha256,c.hydrofusion_development_only?c.validation_end_x:kSealStartX-1);
-    const auto rain=loadBoundPreissueRain(c,std::filesystem::path(directory)/"preissue_rain.csv");const auto targetMask=rainEligibleTargets(c,rain);
+    const auto rows=loadPreparedNativeForForecast((std::filesystem::path(directory)/"native_input_manifest.json").string(),c.hydrofusion_native_manifest_sha256,c.hydrofusion_development_only?c.validation_end_x:kSealStartX-1,hydrofusion::forecastRecipeV12(c));
+    const auto rain=loadBoundPreissueRain(c,std::filesystem::path(directory)/"preissue_rain.csv");const auto soil=forecastSoilFeatures(rows,rain,c);const auto targetMask=forecastTargetMask(c,rain,soil);
     auto data=prepareHydroFusionSequenceData(rows,forecastTargetMode(c),{c.train_end_x,c.validation_end_x,c.test_end_x},c.lstm_sequence_length,c.hydrofusion_development_only,forecastRecipeV5(c)?&targetMask:nullptr);
     std::map<int64_t,CausalPhysicalOriginContext> contexts;
     if(forecastRecipeV4(c)||forecastRecipeV5(c)){
@@ -27,6 +28,7 @@ int main(int argc,char** argv){try{
         if(!c.hydrofusion_development_only)addForecastContext(data.test,contexts,c,data.qRef);
     }
     if(forecastRecipeV5(c)){addPreissueRainChannel(data.train,c,rain);addPreissueRainChannel(data.validation,c,rain);}
+    if(forecastRecipeV12(c)){addSoilChannels(data.train,soil,c,data.qRef);addSoilChannels(data.validation,soil,c,data.qRef);}
     auto metadata=reloadHydroFusionMetadata((std::filesystem::path(directory)/"hydrofusion_metadata.txt").string());
     const bool physicalOnly=approach=="pinn_causal_forecast";
     if((physicalOnly?1.0:data.qRef)!=metadata.qRef)throw std::runtime_error("Training-only q_ref identity mismatch.");
