@@ -35,7 +35,7 @@ int main(int argc,char** argv){try{
     const auto& model=artifacts.models.at(approach);std::string raw(model.bytes.begin(),model.bytes.end());std::istringstream bytes(raw);
     torch::serialize::InputArchive archive,weights;archive.load_from(bytes);
     ForecastNet net{nullptr};
-    if(!physicalOnly){archive.read("weights",weights);net=ForecastNet(isRecurrentForecast(approach),forecastHidden(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length),c.hydrofusion_hidden_dropout);net->load(weights);net->eval();}
+    if(!physicalOnly){archive.read("weights",weights);net=ForecastNet(isRecurrentForecast(approach),forecastWidths(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length),c.hydrofusion_hidden_dropout);net->load(weights);net->eval();}
     TensorScaler xs,ys;
     if(!physicalOnly){xs.importState(artifacts.scalers.at(approach).input);ys.importState(artifacts.scalers.at(approach).target);}
     std::map<int64_t,double> physics;

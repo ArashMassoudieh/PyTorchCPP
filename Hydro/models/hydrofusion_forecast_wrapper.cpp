@@ -40,7 +40,7 @@ HydroRunResult HydroFusionForecastWrapper::train(const HydroRunConfig& c,const s
     }
     if(!physicalOnly){
         xs.fit(data.train.x,"standardize");ys.fit(trainY,"standardize");
-        torch::manual_seed(static_cast<uint64_t>(std::max(0,c.random_seed)));net=ForecastNet(isRecurrentForecast(approach),forecastHidden(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length),c.hydrofusion_hidden_dropout);
+        torch::manual_seed(static_cast<uint64_t>(std::max(0,c.random_seed)));net=ForecastNet(isRecurrentForecast(approach),forecastWidths(c),c.hydrofusion_ffn_activation=="silu",forecastChannels(c),parseForecastHistory(c.hydrofusion_history_hours,c.lstm_sequence_length),c.hydrofusion_hidden_dropout);
         // HF-Q2: capture the ACTUAL pre-optimizer parameters here, before any
         // gradient step, if the caller opted in -- not a separately-
         // reconstructed replica built from reading this seed call elsewhere.

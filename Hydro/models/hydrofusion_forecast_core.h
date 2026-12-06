@@ -21,6 +21,19 @@ inline int forecastHidden(const HydroRunConfig& c){
     if(used!=c.hidden_layers_csv.size()||hidden<1||hidden>256)throw std::invalid_argument("Forecast prototype requires one hidden width in [1,256].");
     return hidden;
 }
+// Multi-layer forecast networks (depth 2..4): hidden_layers_csv="w1,w2,...". A single width is the legacy network and every
+// legacy call/recipe is unchanged. Deeper networks are allowed only for development-only neural rain recipes (validateForecastConfig).
+inline std::vector<int> forecastWidths(const HydroRunConfig& c){
+    std::vector<int> widths;std::istringstream in(c.hidden_layers_csv);std::string token;
+    while(std::getline(in,token,',')){
+        size_t used=0;int w=0;
+        try{w=std::stoi(token,&used);}catch(...){throw std::invalid_argument("Forecast hidden widths must be integers.");}
+        if(used!=token.size()||w<1||w>256)throw std::invalid_argument("Forecast hidden width must be in [1,256].");
+        widths.push_back(w);
+    }
+    if(widths.empty()||widths.size()>4||c.hidden_layers_csv.back()==',')throw std::invalid_argument("Forecast prototype supports 1 to 4 hidden layers.");
+    return widths;
+}
 inline CausalPhysicsParams forecastPhysics(const HydroRunConfig& c){return {c.storage_coeff,c.lambda_decay,c.runoff_coeff,c.forcing_gain};}
 inline std::map<int64_t,double> forecastPhysicalSeries(const std::vector<HourlyRow>& rows,const HydroRunConfig& c){
     if(c.pinn_physics_profile=="causal_two_reservoir_v1")return causalPhysicalForecasts(rows,forecastPhysics(c));
@@ -63,7 +76,9 @@ inline void validateForecastConfig(const HydroRunConfig& c,const std::string& na
     if((!context&&c.lstm_sequence_length!=24)||c.activation!="tanh"||c.normalization!="standardize"||(c.optimizer!="adam"&&!forecastRecipeV8(c))||
        (!forecastRecipeV8(c)&&c.weight_decay!=0)||c.physics_weight!=0||c.epochs<1||c.batch_size<1||!std::isfinite(c.learning_rate)||c.learning_rate<=0)
         throw std::invalid_argument("Forecast prototype requires 24 steps, tanh, standardize, Adam and positive training settings.");
-    forecastHidden(c);
+    {const auto widths=forecastWidths(c);
+     if(widths.size()>1&&(!c.hydrofusion_development_only||!forecastRecipeV5(c)||name=="pinn_causal_forecast"||(isRecurrentForecast(name)&&std::any_of(widths.begin(),widths.end(),[&](int w){return w!=widths.front();}))))
+        throw std::invalid_argument("Multi-layer forecast requires a development-only neural rain recipe; stacked LSTM layers need equal widths.");}
     if(c.hydrofusion_objective!="log_mse_v1"&&!forecastUsesFlowObjective(c))throw std::invalid_argument("Unknown forecast objective.");
     if(c.hydrofusion_ffn_activation!="tanh"&&c.hydrofusion_ffn_activation!="silu")throw std::invalid_argument("Unknown forecast FFN activation.");
     if((isRecurrentForecast(name)||name=="pinn_causal_forecast")&&c.hydrofusion_ffn_activation!="tanh")throw std::invalid_argument("SiLU option requires a forecast FFN.");
@@ -80,12 +95,31 @@ inline void validateForecastConfig(const HydroRunConfig& c,const std::string& na
     }
 }
 struct ForecastNetImpl:torch::nn::Module {
-    bool recurrent;bool siluActivation;double hiddenDropout;int channels;std::vector<int64_t> history;HydroLSTM lstm{nullptr};torch::nn::Sequential ffn;
-    ForecastNetImpl(bool sequence,int hidden,bool silu=false,int width=20,std::vector<int64_t> offsets={0},double dropout=0.):recurrent(sequence),siluActivation(silu),hiddenDropout(dropout),channels(width),history(std::move(offsets)){
+    bool recurrent;bool siluActivation;bool deep=false;double hiddenDropout;int channels;std::vector<int64_t> history;HydroLSTM lstm{nullptr};torch::nn::Sequential ffn;
+    ForecastNetImpl(bool sequence,int hidden,bool silu=false,int width=20,std::vector<int64_t> offsets={0},double dropout=0.):ForecastNetImpl(sequence,std::vector<int>{hidden},silu,width,std::move(offsets),dropout){}
+    ForecastNetImpl(bool sequence,const std::vector<int>& widths,bool silu,int width,std::vector<int64_t> offsets,double dropout):recurrent(sequence),siluActivation(silu),hiddenDropout(dropout),channels(width),history(std::move(offsets)){
+        if(widths.empty()||widths.size()>4)throw std::invalid_argument("Invalid forecast depth.");
+        const int hidden=widths.front();deep=widths.size()>1;
         if(!std::isfinite(dropout)||dropout<0||dropout>.8)throw std::invalid_argument("Invalid hidden dropout probability.");
         if((width!=20&&width!=21&&width!=25&&width!=26&&width!=30)||history.empty())throw std::invalid_argument("Invalid forecast network layout.");
         if(sequence&&silu)throw std::invalid_argument("FFN activation cannot change LSTM semantics.");
-        if(sequence){lstm=HydroLSTM(width,hidden,1,1);register_module("lstm",lstm);}
+        if(sequence){
+            if(deep){for(int w:widths)if(w!=hidden)throw std::invalid_argument("Stacked LSTM layers need equal widths.");lstm=HydroLSTM(width,hidden,1,static_cast<int64_t>(widths.size()),dropout);}
+            else lstm=HydroLSTM(width,hidden,1,1);
+            register_module("lstm",lstm);
+        }
+        else if(deep){
+            // Depth screen (user-approved 2026-12-05): Linear-act-[dropout] blocks, then a linear head.
+            int in=width*static_cast<int>(history.size());
+            for(int w:widths){
+                ffn->push_back(torch::nn::Linear(in,w));
+                if(silu)ffn->push_back(torch::nn::SiLU());else ffn->push_back(torch::nn::Tanh());
+                if(dropout>0)ffn->push_back(torch::nn::Dropout(dropout));
+                in=w;
+            }
+            ffn->push_back(torch::nn::Linear(in,1));
+            register_module("ffn",ffn);
+        }
         else{
             if(silu)ffn=torch::nn::Sequential(torch::nn::Linear(width*static_cast<int>(history.size()),hidden),torch::nn::SiLU(),torch::nn::Linear(hidden,1));
             else ffn=torch::nn::Sequential(torch::nn::Linear(width*static_cast<int>(history.size()),hidden),torch::nn::Tanh(),torch::nn::Linear(hidden,1));
@@ -93,7 +127,7 @@ struct ForecastNetImpl:torch::nn::Module {
         }
     }
     torch::Tensor forwardFfn(const torch::Tensor& x){
-        if(hiddenDropout==0)return ffn->forward(x);
+        if(hiddenDropout==0||deep)return ffn->forward(x);
         auto hidden=ffn->at<torch::nn::LinearImpl>(0).forward(x);
         hidden=siluActivation?torch::silu(hidden):torch::tanh(hidden);
         return ffn->at<torch::nn::LinearImpl>(2).forward(torch::dropout(hidden,hiddenDropout,is_training()));
@@ -249,6 +283,11 @@ inline torch::Tensor forecastObjective(const HydroRunConfig& c,const torch::Tens
     return .5*logLoss.to(torch::kFloat64)+.5*error.square().mean();
 }
 inline torch::Tensor recipeTensor(const HydroRunConfig& c,const std::string& name){
+    if(const auto widths=forecastWidths(c);widths.size()>1){
+        auto old=c;old.hidden_layers_csv=std::to_string(widths.front());
+        std::vector<double> tail{15.,static_cast<double>(widths.size())};for(int w:widths)tail.push_back(static_cast<double>(w));
+        return torch::cat({recipeTensor(old,name),torch::tensor(tail,torch::kFloat64)});
+    }
     if(forecastRecipeV12(c)){
         validateReferenceRecipe(c.hydrofusion_reference_recipe,name,c.hydrofusion_context_recipe,c.hydrofusion_preissue_rain_recipe,c.hydrofusion_development_only);
         auto old=c;old.hydrofusion_reference_recipe="persistence_with_physics_context_v1";

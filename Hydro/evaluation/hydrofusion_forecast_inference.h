@@ -63,7 +63,7 @@ public:
         }else{
             xs_.importState(scaler->second.input);ys_.importState(scaler->second.target);
             if(scaler->second.input.shape!=std::vector<int64_t>{1,1,forecastChannels(config_)}||scaler->second.target.shape!=std::vector<int64_t>{1,1})throw std::invalid_argument("Forecast scaler shape mismatch.");
-            net_=ForecastNet(isRecurrentForecast(approach_),forecastHidden(config_),config_.hydrofusion_ffn_activation=="silu",forecastChannels(config_),parseForecastHistory(config_.hydrofusion_history_hours,config_.lstm_sequence_length),config_.hydrofusion_hidden_dropout);torch::serialize::InputArchive weights;checkpoint.read("weights",weights);net_->load(weights);net_->eval();
+            net_=ForecastNet(isRecurrentForecast(approach_),forecastWidths(config_),config_.hydrofusion_ffn_activation=="silu",forecastChannels(config_),parseForecastHistory(config_.hydrofusion_history_hours,config_.lstm_sequence_length),config_.hydrofusion_hidden_dropout);torch::serialize::InputArchive weights;checkpoint.read("weights",weights);net_->load(weights);net_->eval();
         }
     }
     double predictAt(const std::vector<hydrofusion::HourlyRow>& supplied,int64_t origin){
