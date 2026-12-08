@@ -1,6 +1,7 @@
 #pragma once
 // Qt-free driver for the daily simulation mode: load a daily CSV, fit strictly before the scoring years, score overall and per year.
 // CSV schema: day_start_utc,rain_mm,q_mm_h[,...]   (q_mm_h empty on days without observed flow). Day = local standard day.
+#include "daily_csv_check.h"
 #include "daily_kernel_model.h"
 #include <cstdio>
 #include <fstream>
@@ -8,11 +9,13 @@
 #include <sstream>
 #include <string>
 namespace hydro_daily {
-struct DailyTable{std::vector<double> rain,q;std::vector<int> doy,year;};
+struct DailyTable{std::vector<double> rain,q;std::vector<int> doy,year;std::vector<std::string> date;};
 struct Score{double nse=NAN,r2=NAN,pbias=NAN;size_t n=0;};
 struct DailyRun{std::vector<double> prediction;Score overall;std::map<int,Score> perYear;double perYearPbiasStd=NAN;};
 inline int dayOfYear(int y,int m,int d){static const int cum[]={0,31,59,90,120,151,181,212,243,273,304,334};const bool leap=(y%4==0&&y%100!=0)||y%400==0;return cum[m-1]+d+((leap&&m>2)?1:0);}
 inline DailyTable loadDailyCsv(const std::string& path){
+    const auto check=checkDailyCsv(path,kSpinUpDays+400);   // strict plain-language validation first (junk numbers, gaps, duplicates, negatives)
+    if(!check.ok)throw std::runtime_error(check.problems.front());
     std::ifstream in(path);if(!in)throw std::runtime_error("Cannot open daily CSV: "+path);
     std::string line;std::getline(in,line);if(line.rfind("day_start_utc,rain_mm,q_mm_h",0)!=0)throw std::runtime_error("Daily CSV must start with day_start_utc,rain_mm,q_mm_h");
     DailyTable t;
@@ -21,7 +24,7 @@ inline DailyTable loadDailyCsv(const std::string& path){
         std::vector<std::string> f;std::stringstream s(line);std::string tok;while(std::getline(s,tok,','))f.push_back(tok);
         int y,m,d;if(f.size()<2||std::sscanf(f[0].c_str(),"%d-%d-%d",&y,&m,&d)!=3||m<1||m>12||d<1||d>31)throw std::runtime_error("Bad daily CSV row: "+line);
         const double rain=std::stod(f[1]);if(!std::isfinite(rain)||rain<0)throw std::runtime_error("Rain must be finite and non-negative: "+line);
-        t.year.push_back(y);t.doy.push_back(dayOfYear(y,m,d));t.rain.push_back(rain);t.q.push_back(f.size()>2&&!f[2].empty()?std::stod(f[2]):std::nan(""));
+        t.date.push_back(f[0].substr(0,10));t.year.push_back(y);t.doy.push_back(dayOfYear(y,m,d));t.rain.push_back(rain);t.q.push_back(f.size()>2&&!f[2].empty()?std::stod(f[2]):std::nan(""));
     }
     if(t.rain.size()<kSpinUpDays+400)throw std::runtime_error("Daily CSV too short");
     return t;

@@ -99,6 +99,9 @@ SOURCES += \
     Hydro/quick_sweep.cpp \
     Hydro/full_tuning_pipeline.cpp \
     Hydro/goal_batch_actions.cpp \
+    Hydro/forecast_dialog.cpp \
+    Hydro/method_results_dialog.cpp \
+    Hydro/models/daily_methods_facade.cpp \
     Hydro/prediction_mode_actions.cpp \
     Hydro/prediction_mode_dialog.cpp \
     Hydro/ui_cleanup.cpp \
@@ -140,9 +143,16 @@ SOURCES += \
     $$GENERATED_LSTM_NETWORK_WRAPPER
 
 HEADERS += \
+    Hydro/forecast_dialog.h \
+    Hydro/models/hourly_package_check.h \
+    Hydro/method_results_dialog.h \
+    Hydro/models/method_ranking.h \
+    Hydro/models/daily_csv_check.h \
     Hydro/prediction_mode_dialog.h \
     Hydro/models/prediction_mode.h \
     Hydro/models/daily_kernel_model.h \
+    Hydro/models/daily_five_methods.h \
+    Hydro/models/daily_methods_facade.h \
     Hydro/models/daily_simulation_run.h \
     neuralnetworkwrapper.h neuralnetworkfactory.h commontypes.h Normalization.h TestHyperParameters.h \
     ga.h ga.hpp hyperparameters.h individual.h \

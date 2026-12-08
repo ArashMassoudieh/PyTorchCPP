@@ -17,6 +17,9 @@ int main(int argc,char** argv){
     auto* res=d->findChild<QComboBox*>("ResolutionCombo");auto* mode=d->findChild<QComboBox*>("ModeCombo");auto* live=d->findChild<QCheckBox*>("LiveFlowCheck");
     auto* label=d->findChild<QLabel*>("DecisionLabel");auto* daily=d->findChild<QGroupBox*>("DailyGroup");auto* hourly=d->findChild<QPushButton*>("OpenHourlyButton");
     CHECK(res&&mode&&live&&label&&daily&&hourly);
+    auto* mc=d->findChild<QComboBox*>("DailyMethodCombo");auto* note=d->findChild<QLabel*>("DailyMethodNote");CHECK(mc&&note&&mc->count()==6);
+    if(mc&&note){CHECK(mc->itemText(0)=="Physical baseline"&&mc->itemText(1)=="FFN"&&mc->itemText(2)=="FFN hybrid"&&mc->itemText(3)=="LSTM"&&mc->itemText(4)=="LSTM hybrid"&&mc->itemText(5).contains("Kernel reference"));
+        CHECK(note->text().contains("Run time")&&note->text().contains("no observed flow"));mc->setCurrentIndex(3);CHECK(note->text().contains("10 minutes"));mc->setCurrentIndex(0);}
     // default: hourly resolution, no live flow -> daily simulation, daily panel enabled
     CHECK(label->text().contains("Mode: Daily simulation")&&daily->isEnabled()&&!hourly->isEnabled());
     live->setChecked(true);CHECK(label->text().contains("Mode: Hourly forecast")&&!daily->isEnabled()&&hourly->isEnabled());

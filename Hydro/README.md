@@ -314,3 +314,11 @@ configuration back to the GUI through **Load Experiment Config...**.
   increasing timestamps. `RRPhysics::waterBalanceResidualAtTimes` supports
   variable physical time steps; normalized plotting coordinates must not be
   substituted for physical elapsed time.
+
+## Daily simulation mode (five methods)
+
+The Prediction mode dialog (Batch menu) offers the paper's five methods on a daily rain-only task: physical baseline (nine-parameter daily water balance, calibrated on the fit window),
+FFN, FFN hybrid, LSTM and LSTM hybrid (residual-correction hybrids around that baseline), plus a fast kernel reference. Core: `models/daily_five_methods.h`; GUI facade:
+`models/daily_methods_facade.{h,cpp}`; command line: `daily_methods_cli.cpp` (`tests/build_daily_methods_cli.sh`). Tests: `tests/build_daily_five_methods_test.sh`,
+`tests/build_daily_methods_facade_test.sh`. FFN takes about a minute and the LSTM about ten minutes for three seeds on one core. The daily CSV can be produced by
+GIStoOHQ (`ohqbuild data daily-export`).
