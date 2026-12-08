@@ -26,8 +26,8 @@ QString ForecastDialog::biasSentence(double pbias){
     return s;
 }
 ForecastDialog::ForecastDialog(QWidget* parent):QDialog(parent){
-    setObjectName("ForecastDialog");setWindowTitle("Forecast");resize(720,640);auto* layout=new QVBoxLayout(this);
-    auto* title=new QLabel("<h2>Forecast your catchment's flow</h2>Choose a daily data file (day, rain, flow). We check it, pick sensible settings and tell you how well the model does.",this);title->setWordWrap(true);layout->addWidget(title);
+    setObjectName("ForecastDialog");setWindowTitle("Daily simulation — fast kernel reference");resize(720,640);auto* layout=new QVBoxLayout(this);
+    auto* title=new QLabel("<h2>Simulate daily catchment flow</h2>This fast kernel reference uses recorded daily rainfall; it is not an issue-time forecast or one of the five neural/physical methods. Choose a daily file (day, rain, flow) to evaluate it.",this);title->setWordWrap(true);layout->addWidget(title);
     chooseButton_=new QPushButton("1. Choose your daily data file…",this);chooseButton_->setObjectName("ChooseFileButton");layout->addWidget(chooseButton_);
     pathLabel_=new QLabel("No file chosen yet.",this);pathLabel_->setObjectName("PathLabel");pathLabel_->setWordWrap(true);layout->addWidget(pathLabel_);
     status_=new QLabel(this);status_->setObjectName("StatusLabel");status_->setWordWrap(true);status_->setTextFormat(Qt::RichText);layout->addWidget(status_);
@@ -36,14 +36,14 @@ ForecastDialog::ForecastDialog(QWidget* parent):QDialog(parent){
     fitEnd_=new QSpinBox(advanced_);fitEnd_->setObjectName("FitEndYear");fitEnd_->setRange(1900,2200);f->addRow("Learn from data up to the end of year",fitEnd_);
     s0_=new QSpinBox(advanced_);s0_->setObjectName("ScoreStartYear");s0_->setRange(1900,2200);f->addRow("Check the model from year",s0_);
     s1_=new QSpinBox(advanced_);s1_->setObjectName("ScoreEndYear");s1_->setRange(1900,2200);f->addRow("Check the model to year",s1_);layout->addWidget(advanced_);
-    runButton_=new QPushButton("2. Run forecast",this);runButton_->setObjectName("RunForecastButton");runButton_->setEnabled(false);layout->addWidget(runButton_);
+    runButton_=new QPushButton("2. Run daily simulation",this);runButton_->setObjectName("RunForecastButton");runButton_->setEnabled(false);layout->addWidget(runButton_);
     summary_=new QLabel(this);summary_->setObjectName("SummaryLabel");summary_->setWordWrap(true);summary_->setTextFormat(Qt::RichText);layout->addWidget(summary_);
     details_=new QTextEdit(this);details_->setObjectName("DetailsText");details_->setReadOnly(true);details_->setPlaceholderText("Year-by-year details appear here.");layout->addWidget(details_);
     saveButton_=new QPushButton("Save predictions…",this);saveButton_->setObjectName("SavePredictionsButton");saveButton_->setEnabled(false);layout->addWidget(saveButton_);
     hourlyCheckButton_=new QPushButton("Check an hourly data folder…",this);hourlyCheckButton_->setObjectName("HourlyCheckButton");layout->addWidget(hourlyCheckButton_);
     hourlyCheckLabel_=new QLabel(this);hourlyCheckLabel_->setObjectName("HourlyCheckLabel");hourlyCheckLabel_->setWordWrap(true);hourlyCheckLabel_->setTextFormat(Qt::RichText);layout->addWidget(hourlyCheckLabel_);
     compareButton_=new QPushButton("Compare the five hourly methods from a results folder…",this);compareButton_->setObjectName("CompareMethodsButton");layout->addWidget(compareButton_);
-    hourlyButton_=new QPushButton("Need hourly forecasts instead? Open the hourly workflow…",this);hourlyButton_->setObjectName("OpenHourlyWorkflowButton");layout->addWidget(hourlyButton_);
+    hourlyButton_=new QPushButton("Open hourly forecast training…",this);hourlyButton_->setObjectName("OpenHourlyWorkflowButton");layout->addWidget(hourlyButton_);
     connect(chooseButton_,&QPushButton::clicked,this,[this](){const QString p=QFileDialog::getOpenFileName(this,"Daily data file",QString(),"CSV (*.csv)");if(!p.isEmpty())setDataFile(p);});
     connect(hourlyCheckButton_,&QPushButton::clicked,this,[this](){const QString d=QFileDialog::getExistingDirectory(this,"Hourly data package folder");if(!d.isEmpty())checkHourlyFolder(d);});
     connect(runButton_,&QPushButton::clicked,this,[this](){runForecast();});

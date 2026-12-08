@@ -10,5 +10,5 @@ int methodCount();
 const char* methodLabel(int id);
 const char* methodTimeNote(int id);   // rough run time on one core
 // Fits strictly on years <= fitEndYear and scores years scoreStartYear..scoreEndYear on days with observed flow; throws std::exception on bad input.
-Result run(const std::string& csvPath,int methodId,int fitEndYear,int scoreStartYear,int scoreEndYear);
+Result run(const std::string& csvPath,int methodId,int fitEndYear,int scoreStartYear,int scoreEndYear,const std::string& checkpointDirectory="");
 }

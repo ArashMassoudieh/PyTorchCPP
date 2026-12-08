@@ -147,6 +147,7 @@ HEADERS += \
     Hydro/models/hourly_package_check.h \
     Hydro/method_results_dialog.h \
     Hydro/models/method_ranking.h \
+    Hydro/models/method_comparison_cohort.h \
     Hydro/models/daily_csv_check.h \
     Hydro/prediction_mode_dialog.h \
     Hydro/models/prediction_mode.h \

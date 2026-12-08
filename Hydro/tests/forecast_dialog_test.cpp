@@ -24,8 +24,9 @@ int main(int argc,char** argv){
     QMainWindow w;w.menuBar()->addMenu("&Batch");w.show();int rc=1;
     QTimer::singleShot(600,[&](){
         auto* entry=w.findChild<QAction*>("HydroForecastAction");expect("Forecast entry installed in the menu bar",entry!=nullptr);
-        if(entry){const auto acts=w.menuBar()->actions();expect("Forecast is the FIRST item of the menu bar",acts.first()==entry&&entry->text()=="Forecast");entry->trigger();auto* d=w.findChild<ForecastDialog*>("ForecastDialog");expect("triggering opens the dialog",d&&d->isVisible());}
+        if(entry){const auto acts=w.menuBar()->actions();expect("Predict flow is the FIRST item of the menu bar",acts.first()==entry&&entry->text()=="Predict flow");entry->trigger();auto* d=w.findChild<ForecastDialog*>("ForecastDialog");expect("triggering opens the dialog",d&&d->isVisible());}
         // ---- helper sentences
+        {ForecastDialog d;expect("daily entry is explicitly simulation",d.windowTitle().contains("Daily simulation")&&d.findChild<QPushButton*>("RunForecastButton")->text().contains("simulation"));}
         expect("rating: 0.83 very good",ForecastDialog::ratingForNse(0.83)=="very good");expect("rating: 0.75 good",ForecastDialog::ratingForNse(0.75)=="good");expect("rating: 0.62 fair",ForecastDialog::ratingForNse(0.62)=="fair");expect("rating uses the displayed 2-decimal value: 0.796 shows as 0.80 and is very good",ForecastDialog::ratingForNse(0.796)=="very good"&&ForecastDialog::ratingForNse(0.794)=="good");expect("rating: 0.3 weak",ForecastDialog::ratingForNse(0.3)=="weak");expect("rating: NaN not available",ForecastDialog::ratingForNse(NAN)=="not available");
         expect("bias +2% close, no tendency sentence",ForecastDialog::biasSentence(2.0).contains("close to")&&!ForecastDialog::biasSentence(2.0).contains("tends"));
         expect("bias +10% over-predicts",ForecastDialog::biasSentence(10.0).contains("moderately")&&ForecastDialog::biasSentence(10.0).contains("over-predict"));

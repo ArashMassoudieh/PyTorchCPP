@@ -18,6 +18,8 @@
 #include <QTextStream>
 #include <QVBoxLayout>
 #include <QPointer>
+#include <QDir>
+#include <QUuid>
 #include <memory>
 #include <thread>
 QDialog* createPredictionModeDialog(QWidget* parent){
@@ -60,16 +62,19 @@ QDialog* createPredictionModeDialog(QWidget* parent){
  QObject::connect(run,&QPushButton::clicked,dialog,[=](){
   const QString path=QFileDialog::getOpenFileName(dialog,"Daily CSV (day_start_utc,rain_mm,q_mm_h)",QString(),"CSV (*.csv)");if(path.isEmpty())return;
   const int id=method->currentData().toInt(),fe=fitEnd->value(),a=s0->value(),b=s1->value();const std::string csv=path.toStdString();
+  std::string checkpointDir;
+  if(id>=1&&id<=4){const QString parentDir=QFileDialog::getExistingDirectory(dialog,"Save fitted daily checkpoints in this folder");if(parentDir.isEmpty())return;
+    checkpointDir=QDir(parentDir).filePath("daily-models-"+QUuid::createUuid().toString(QUuid::WithoutBraces)).toStdString();}
   run->setEnabled(false);save->setEnabled(false);method->setEnabled(false);
   log->setPlainText(QString("Running %1 … (%2). The window stays usable; results appear here when the run finishes.").arg(QString::fromUtf8(hydro_daily_facade::methodLabel(id)),QString::fromUtf8(hydro_daily_facade::methodTimeNote(id))));
   QPointer<QDialog> guard(dialog);
   std::thread([=](){   // neural methods can take minutes: run off the GUI thread and post the outcome back
    std::shared_ptr<hydro_daily_facade::Result> result;QString error;
-   try{result=std::make_shared<hydro_daily_facade::Result>(hydro_daily_facade::run(csv,id,fe,a,b));}catch(const std::exception& e){error=QString::fromUtf8(e.what());}
+   try{result=std::make_shared<hydro_daily_facade::Result>(hydro_daily_facade::run(csv,id,fe,a,b,checkpointDir));}catch(const std::exception& e){error=QString::fromUtf8(e.what());}
    if(!guard)return;
    QMetaObject::invokeMethod(guard.data(),[=](){
     run->setEnabled(true);method->setEnabled(true);
-    if(result){*last=*result;log->setPlainText(QString::fromStdString(result->report));save->setEnabled(true);}
+    if(result){*last=*result;log->setPlainText(QString::fromStdString(result->report)+(checkpointDir.empty()?QString():"\nSaved model checkpoints: "+QString::fromStdString(checkpointDir)));save->setEnabled(true);}
     else{save->setEnabled(false);log->setPlainText(QString("Cannot run: ")+error);}
    },Qt::QueuedConnection);
   }).detach();

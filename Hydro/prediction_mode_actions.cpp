@@ -16,8 +16,8 @@ void installPredictionMode(){
  QMenu* menu=nullptr;for(auto* a:window->menuBar()->actions())if(QString(a->text()).remove('&')=="Batch")menu=a->menu();
  if(!menu){QTimer::singleShot(100,installPredictionMode);return;}
  if(menu->findChild<QAction*>("HydroPredictionModeAction"))return;
- if(!window->findChild<QAction*>("HydroForecastAction")){   // easy entry point: a "Forecast" item at the start of the menu bar
-  auto* forecast=new QAction("Forecast",window);forecast->setObjectName("HydroForecastAction");const auto existing=window->menuBar()->actions();window->menuBar()->insertAction(existing.isEmpty()?nullptr:existing.first(),forecast);
+ if(!window->findChild<QAction*>("HydroForecastAction")){   // easy entry point: a "Predict flow" item at the start of the menu bar
+  auto* forecast=new QAction("Predict flow",window);forecast->setObjectName("HydroForecastAction");const auto existing=window->menuBar()->actions();window->menuBar()->insertAction(existing.isEmpty()?nullptr:existing.first(),forecast);
   QObject::connect(forecast,&QAction::triggered,window,[=](){auto* d=new ForecastDialog(window);d->setAttribute(Qt::WA_DeleteOnClose);d->show();});
  }
  auto* action=new QAction("Prediction mode (hourly / daily)…",menu);action->setObjectName("HydroPredictionModeAction");menu->addAction(action);

@@ -322,3 +322,17 @@ FFN, FFN hybrid, LSTM and LSTM hybrid (residual-correction hybrids around that b
 `models/daily_methods_facade.{h,cpp}`; command line: `daily_methods_cli.cpp` (`tests/build_daily_methods_cli.sh`). Tests: `tests/build_daily_five_methods_test.sh`,
 `tests/build_daily_methods_facade_test.sh`. FFN takes about a minute and the LSTM about ten minutes for three seeds on one core. The daily CSV can be produced by
 GIStoOHQ (`ohqbuild data daily-export`).
+
+### Verified daily checkpoints and compatible comparisons
+
+New neural daily CLI jobs retain `models/seed42.pt`, `seed43.pt`, and `seed44.pt`. The versioned archives bind the architecture, residual recipe, seed, fit end year, epochs, TRAIN-only feature/rain/target scalers, and fixed physical parameters. They reject nonfinite parameters/scales and check raw predictions before clipping. A no-fit reload is available:
+
+```
+daily_methods_cli --reload CHECKPOINT.pt DAILY.csv NEW_PREDICTIONS.csv
+```
+
+The prediction-mode selector asks where to retain checkpoints before starting a neural daily job. The fast kernel entry point is labelled daily **simulation** because it uses recorded rainfall, not issue-time forecast rainfall. Completed December8 research outputs predate checkpoint export and cannot be given a fresh-model-reload claim retroactively; preserve them without refitting.
+
+The hourly comparison page now requires matching input/rain provenance, split boundaries, and exact evaluation timestamp/observation support. Seeds and settings must match within each plain/hybrid pair. Metrics-only legacy folders, mixed cohorts and malformed optional scores produce an explicit unverified-comparison message, not a winner. Displayed averages are mean per-run scores, not scores of ensemble predictions.
+
+Development-only acceptance: `tests/build_daily_checkpoint_test.sh NEW_DIR` and `tests/build_method_results_cohort_test.sh NEW_BINARY`. Neither starts an optimizer or calibration. Fresh-process daily CLI reload can be checked against the exported synthetic fixture predictions.

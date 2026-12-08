@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLabel>
 #include <QTableWidget>
 #include <fstream>
@@ -17,7 +18,7 @@ int main(int argc,char** argv){
     const QString root="/tmp/method_results_test";QDir(root).removeRecursively();QDir().mkpath(root+"/five");QDir().mkpath(root+"/empty");
     std::map<std::string,double> truth;
     for(const char* fam:{"ffn_causal_forecast","ffn_physical_forecast","lstm_hydrofusion","lstm_physical_forecast","pinn_causal_forecast"}){
-        const QString name=QString("m2023full_train2015_2018_%1_s42").arg(fam),src=fits+"/"+name+"/bundles/"+name+"/metrics.csv";QDir().mkpath(root+"/five/"+name);QFile::copy(src,root+"/five/"+name+"/metrics.csv");   // a normal results folder: one metrics.csv per run
+        const QString name=QString("m2023full_train2015_2018_%1_s42").arg(fam),src=fits+"/"+name+"/bundles/"+name+"/metrics.csv";QDir().mkpath(root+"/five/"+name);QFile::copy(src,root+"/five/"+name+"/metrics.csv");for(const char* evidence:{"experiment_config.json","native_input_manifest.json","preissue_rain.csv","predictions.csv"})QFile::copy(QFileInfo(src).absolutePath()+"/"+evidence,root+"/five/"+name+"/"+evidence);   // a normal results folder: one metrics.csv per run
         std::ifstream f(src.toStdString());std::string h,l;std::getline(f,h);std::getline(f,l);std::stringstream hs(h),ls(l);std::string a,b;int nc=-1;std::vector<std::string> hv,lv;
         while(std::getline(hs,a,','))hv.push_back(a);
         while(std::getline(ls,b,','))lv.push_back(b);
@@ -37,7 +38,7 @@ int main(int argc,char** argv){
      expect("rating words present",t->item(0,7)->text().size()>0&&t->item(0,2)->text().size()>0);
      std::cout<<"headline: "<<head->text().remove(QRegExp("<[^>]*>")).toStdString()<<"\nhybrid:   "<<hy->text().toStdString()<<"\n";for(int r=0;r<t->rowCount();++r)std::cout<<"  "<<t->item(r,0)->text().toStdString()<<". "<<t->item(r,1)->text().toStdString()<<"  NSE "<<t->item(r,4)->text().toStdString()<<"  PBIAS "<<t->item(r,6)->text().toStdString()<<"  "<<t->item(r,7)->text().toStdString()<<"\n";}
     {MethodResultsDialog d;d.loadFolder(root+"/empty");expect("empty folder: friendly message, no table rows",d.findChild<QLabel*>("HeadlineLabel")->text().contains("No results found")&&d.findChild<QTableWidget*>("MethodTable")->rowCount()==0);}
-    {QDir().mkpath(root+"/multi");for(int s:{42,43,44}){const QString name=QString("m2023full_train2015_2018_ffn_causal_forecast_s%1").arg(s);QDir().mkpath(root+"/multi/"+name);QFile::copy(fits+"/"+name+"/bundles/"+name+"/metrics.csv",root+"/multi/"+name+"/metrics.csv");}
+    {QDir().mkpath(root+"/multi");for(int s:{42,43,44}){const QString name=QString("m2023full_train2015_2018_ffn_causal_forecast_s%1").arg(s);QDir().mkpath(root+"/multi/"+name);QFile::copy(fits+"/"+name+"/bundles/"+name+"/metrics.csv",root+"/multi/"+name+"/metrics.csv");for(const char* evidence:{"experiment_config.json","native_input_manifest.json","preissue_rain.csv","predictions.csv"})QFile::copy(fits+"/"+name+"/bundles/"+name+"/"+evidence,root+"/multi/"+name+"/"+evidence);}
      MethodResultsDialog d;d.loadFolder(root+"/multi");auto* t=d.findChild<QTableWidget*>("MethodTable");expect("three seeds of one method are averaged into one row with Runs=3",t->rowCount()==1&&t->item(0,3)->text()=="3"&&d.findChild<QLabel*>("NoteLabel")->text().contains("average"));}
     std::cout<<(fails?"FAILED ":"ALL TESTS PASSED ")<<(checks-fails)<<"/"<<checks<<"\n";return fails?1:0;
 }

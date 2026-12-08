@@ -11,8 +11,11 @@
 #include "daily_simulation_run.h"
 #include <torch/torch.h>
 #include <array>
+#include <climits>
 #include <cstdint>
 #include <random>
+#include <filesystem>
+#include <set>
 namespace hydro_daily {
 enum class DailyMethod{PhysicalBaseline,Ffn,FfnHybrid,Lstm,LstmHybrid,KernelReference};
 inline const char* methodName(DailyMethod m){switch(m){case DailyMethod::PhysicalBaseline:return "Physical baseline";case DailyMethod::Ffn:return "FFN";case DailyMethod::FfnHybrid:return "FFN hybrid";
@@ -71,10 +74,76 @@ struct DailyNet:torch::nn::Module{
     }
     torch::Tensor forward(const torch::Tensor& x){if(!lstm)return ffn->forward(x).squeeze(-1);auto o=std::get<0>(rnn->forward(x));return head->forward(o.select(1,o.size(1)-1)).squeeze(-1);}
 };
+// Raw values must be checked BEFORE nonnegative reconstruction; std::max(0, NaN) is zero.
+inline double reconstructDailyPrediction(double raw,double baseline,double mean,double scale){
+    if(!std::isfinite(raw)||!std::isfinite(baseline)||baseline<0||!std::isfinite(mean)||!std::isfinite(scale)||scale<=0)
+        throw std::runtime_error("Nonfinite/invalid daily reconstruction input");
+    const double value=baseline+raw*scale+mean;
+    if(!std::isfinite(value))throw std::runtime_error("Nonfinite daily reconstruction");
+    return std::max(0.,value);
+}
+inline void checkDailyWeights(const DailyNet& net){
+    for(const auto& v:net.parameters())if(!torch::isfinite(v).all().item<bool>())throw std::runtime_error("Nonfinite daily model parameter");
+    for(const auto& v:net.buffers())if(!torch::isfinite(v).all().item<bool>())throw std::runtime_error("Nonfinite daily model buffer");
+}
+struct DailyNetworkScalers {std::vector<double> mean,sd;double rainMean=0,rainSd=1,targetMean=0,targetSd=1;};
+struct DailyNetworkBinding {bool lstm=false,residual=false;int seed=42,fitEndYear=2018,epochs=0;WaterBalanceParams physics{};};
+inline void validateDailyScalers(const DailyNetworkScalers& s){
+    if(s.mean.size()!=15||s.sd.size()!=15)throw std::runtime_error("Invalid daily scaler dimensions");
+    for(double v:s.mean)if(!std::isfinite(v))throw std::runtime_error("Nonfinite daily feature mean");
+    for(double v:s.sd)if(!std::isfinite(v)||v<=0)throw std::runtime_error("Invalid daily feature scale");
+    if(!std::isfinite(s.rainMean)||!std::isfinite(s.targetMean)||!std::isfinite(s.rainSd)||s.rainSd<=0||!std::isfinite(s.targetSd)||s.targetSd<=0)
+        throw std::runtime_error("Invalid daily target/rain scalers");
+}
+inline void saveDailyNetworkBundle(const std::string& path,DailyNet& net,const DailyNetworkScalers& s,const DailyNetworkBinding& b){
+    validateDailyScalers(s);checkDailyWeights(net);
+    if(std::filesystem::exists(path))throw std::runtime_error("Refusing existing daily checkpoint");
+    if(b.seed<0||b.epochs<=0||net.lstm!=b.lstm)throw std::runtime_error("Invalid daily checkpoint binding");
+    if(b.residual)for(size_t i=0;i<9;++i)if(!std::isfinite(b.physics[i])||b.physics[i]<waterBalanceLower()[i]||b.physics[i]>waterBalanceUpper()[i])throw std::runtime_error("Invalid daily checkpoint physics");
+    torch::serialize::OutputArchive archive,weights;net.save(weights);archive.write("network",weights);
+    archive.write("metadata",torch::tensor(std::vector<int64_t>{1,b.lstm,b.residual,b.seed,b.fitEndYear,b.epochs,kDailyWidth,kDailySequence,kSpinUpDays},torch::kInt64));
+    std::vector<double> values=s.mean;values.insert(values.end(),s.sd.begin(),s.sd.end());values.insert(values.end(),{s.rainMean,s.rainSd,s.targetMean,s.targetSd});
+    archive.write("scalers",torch::tensor(values,torch::kFloat64));archive.write("physics",torch::tensor(std::vector<double>(b.physics.begin(),b.physics.end()),torch::kFloat64));
+    // Units/recipe are schema-bound: mm/h targets; 15 rain features; unscaled seasonal LSTM channels;
+    // population TRAIN scales; residual = observed minus fixed daily baseline; last checkpoint.
+    archive.save_to(path);
+}
+struct LoadedDailyNetwork {std::shared_ptr<DailyNet> net;DailyNetworkScalers scalers;DailyNetworkBinding binding;};
+inline LoadedDailyNetwork loadDailyNetworkBundle(const std::string& path){
+    torch::serialize::InputArchive a;a.load_from(path,torch::kCPU);
+    const auto keys=a.keys();if(std::set<std::string>(keys.begin(),keys.end())!=std::set<std::string>{"network","metadata","scalers","physics"})throw std::runtime_error("Unknown daily checkpoint schema keys");
+    torch::Tensor meta,sc,ph;a.read("metadata",meta);a.read("scalers",sc);a.read("physics",ph);
+    if(meta.scalar_type()!=torch::kInt64||meta.sizes()!=torch::IntArrayRef({9})||sc.scalar_type()!=torch::kFloat64||sc.sizes()!=torch::IntArrayRef({34})||ph.scalar_type()!=torch::kFloat64||ph.sizes()!=torch::IntArrayRef({9}))throw std::runtime_error("Invalid daily checkpoint tensor schema");
+    const auto m=meta.accessor<int64_t,1>();
+    if(m[0]!=1||(m[1]!=0&&m[1]!=1)||(m[2]!=0&&m[2]!=1)||m[3]<0||m[3]>INT_MAX||m[4]<1||m[4]>9999||m[5]<=0||m[5]>INT_MAX||m[6]!=kDailyWidth||m[7]!=kDailySequence||m[8]!=kSpinUpDays)throw std::runtime_error("Unsupported daily checkpoint recipe");
+    LoadedDailyNetwork out;out.binding.lstm=m[1];out.binding.residual=m[2];out.binding.seed=m[3];out.binding.fitEndYear=m[4];out.binding.epochs=m[5];
+    auto values=sc.contiguous();const double* v=values.data_ptr<double>();out.scalers.mean.assign(v,v+15);out.scalers.sd.assign(v+15,v+30);out.scalers.rainMean=v[30];out.scalers.rainSd=v[31];out.scalers.targetMean=v[32];out.scalers.targetSd=v[33];validateDailyScalers(out.scalers);
+    for(int i=0;i<9;++i){out.binding.physics[i]=ph[i].item<double>();if(!std::isfinite(out.binding.physics[i])||(out.binding.residual&&(out.binding.physics[i]<waterBalanceLower()[i]||out.binding.physics[i]>waterBalanceUpper()[i])))throw std::runtime_error("Invalid saved daily physics");}
+    out.net=std::make_shared<DailyNet>(out.binding.lstm,out.binding.lstm?3:15);torch::serialize::InputArchive weights;a.read("network",weights);std::vector<std::vector<int64_t>> expectedShapes;for(const auto& p:out.net->parameters())expectedShapes.push_back(p.sizes().vec());
+    out.net->load(weights);const auto loaded=out.net->parameters();if(loaded.size()!=expectedShapes.size())throw std::runtime_error("Invalid daily parameter count");
+    for(size_t i=0;i<loaded.size();++i){
+        if(loaded[i].scalar_type()!=torch::kFloat32||loaded[i].sizes().vec()!=expectedShapes[i])throw std::runtime_error("Invalid daily parameter dtype/shape");
+    }
+    checkDailyWeights(*out.net);out.net->eval();return out;
+}
+inline std::vector<double> predictDailyNetworkBundle(const std::string& path,const std::vector<double>& rain,const std::vector<int>& doy){
+    auto b=loadDailyNetworkBundle(path);if(rain.size()!=doy.size()||rain.size()<=kSpinUpDays)throw std::runtime_error("Invalid daily prediction history");
+    for(double r:rain)if(!std::isfinite(r)||r<0)throw std::runtime_error("Invalid daily prediction rain");
+    const auto X=designMatrix(rain,doy);std::vector<double> base(rain.size(),0.);
+    if(b.binding.residual){base=simulateWaterBalance(b.binding.physics,rain,doy);for(auto& v:base)v/=24.;}
+    const auto& s=b.scalers;std::vector<double> out(rain.size(),NAN);torch::NoGradGuard guard;
+    for(size_t first=kSpinUpDays;first<rain.size();first+=512){size_t n=std::min<size_t>(512,rain.size()-first);auto x=b.binding.lstm?torch::zeros({(int64_t)n,kDailySequence,3}):torch::zeros({(int64_t)n,15});float* dst=x.data_ptr<float>();
+        for(size_t j=0;j<n;++j){size_t i=first+j;if(!b.binding.lstm){for(int k=0;k<15;++k)*dst++=static_cast<float>((X[i][k]-s.mean[k])/s.sd[k]);}
+            else for(int t=0;t<kDailySequence;++t){size_t k=i-kDailySequence+1+t;*dst++=static_cast<float>((rain[k]-s.rainMean)/s.rainSd);*dst++=static_cast<float>(X[k][13]);*dst++=static_cast<float>(X[k][14]);}}
+        if(!torch::isfinite(x).all().item<bool>())throw std::runtime_error("Nonfinite daily inference features");
+        auto p=b.net->forward(x);if(!torch::isfinite(p).all().item<bool>())throw std::runtime_error("Nonfinite daily raw predictions");
+        for(size_t j=0;j<n;++j)out[first+j]=reconstructDailyPrediction(p[j].item<float>(),base[first+j],s.targetMean,s.targetSd);
+    }return out;
+}
 // Trains one network (plain or residual hybrid) and returns its prediction (mm/h) for EVERY day. baselineMmH is used only when residual is true.
 // `epochsOverride` > 0 shortens training (tests only).
 inline std::vector<double> trainDailyNetwork(bool lstm,bool residual,int seed,const std::vector<double>& rain,const std::vector<int>& doy,const std::vector<double>& qMmH,
-                                             const std::vector<bool>& fitMask,const std::vector<double>& baselineMmH,int epochsOverride=0){
+                                             const std::vector<bool>& fitMask,const std::vector<double>& baselineMmH,int epochsOverride=0,const std::string& exportPath="",const DailyNetworkBinding& binding=DailyNetworkBinding()){
     const int n=static_cast<int>(rain.size());if(residual&&static_cast<int>(baselineMmH.size())!=n)throw std::invalid_argument("baseline length mismatch");
     torch::set_num_threads(1);try{torch::set_num_interop_threads(1);}catch(const c10::Error&){}   // the inter-op pool can be configured only once per process
     torch::manual_seed(seed);
@@ -98,15 +167,17 @@ inline std::vector<double> trainDailyNetwork(bool lstm,bool residual,int seed,co
     for(int e=0;e<epochs;++e){auto perm=torch::randperm(fit.size());
         for(size_t s=0;s<fit.size();s+=kDailyBatch){auto id=perm.slice(0,s,std::min<size_t>(s+kDailyBatch,fit.size()));auto x=xf.index_select(0,id),y=yf.index_select(0,id);
             opt.zero_grad();auto loss=torch::mse_loss(net.forward(x),y);if(!std::isfinite(loss.item<double>()))throw std::runtime_error("Nonfinite training loss");loss.backward();opt.step();}}
+    checkDailyWeights(net);
+    if(!exportPath.empty()){auto b=binding;b.lstm=lstm;b.residual=residual;b.seed=seed;b.epochs=epochs;saveDailyNetworkBundle(exportPath,net,DailyNetworkScalers{mu,sd,rm,rs,qm,qs},b);}
     net.eval();torch::NoGradGuard g;std::vector<double> out(n,std::nan(""));
     std::vector<int> all;for(int i=kSpinUpDays;i<n;++i)all.push_back(i);
-    for(size_t s=0;s<all.size();s+=512){std::vector<int> chunk(all.begin()+s,all.begin()+std::min(all.size(),s+512));auto pred=net.forward(build(chunk));
-        for(size_t r=0;r<chunk.size();++r){const double v=std::max(0.,(residual?baselineMmH[chunk[r]]:0.)+static_cast<double>(pred[r].item<float>())*qs+qm);if(!std::isfinite(v))throw std::runtime_error("Nonfinite prediction");out[chunk[r]]=v;}}
+    for(size_t s=0;s<all.size();s+=512){std::vector<int> chunk(all.begin()+s,all.begin()+std::min(all.size(),s+512));auto pred=net.forward(build(chunk));if(!torch::isfinite(pred).all().item<bool>())throw std::runtime_error("Nonfinite daily raw predictions");
+        for(size_t r=0;r<chunk.size();++r){const double v=reconstructDailyPrediction(pred[r].item<float>(),residual?baselineMmH[chunk[r]]:0.,qm,qs);out[chunk[r]]=v;}}
     return out;
 }
 
 // ---------------- driver ----------------
-struct FiveMethodOptions{std::vector<int> seeds{42,43,44};int calibrationSeed=0;int epochsOverride=0;};
+struct FiveMethodOptions{std::vector<int> seeds{42,43,44};int calibrationSeed=0;int epochsOverride=0;std::string checkpointDirectory;};
 struct FiveMethodRun{DailyRun run;std::string description;WaterBalanceParams parameters{};bool haveParameters=false;std::vector<std::vector<double>> perSeed;};
 // Fits strictly on years <= fitEndYear and scores years scoreStartYear..scoreEndYear (> fitEndYear) on days with observed flow; neural methods are the mean of the seeds.
 inline FiveMethodRun runDailyMethod(const DailyTable& t,DailyMethod method,int fitEndYear,int scoreStartYear,int scoreEndYear,const FiveMethodOptions& opt=FiveMethodOptions()){
@@ -118,7 +189,10 @@ inline FiveMethodRun runDailyMethod(const DailyTable& t,DailyMethod method,int f
     std::vector<double> pred;
     if(method==DailyMethod::PhysicalBaseline)pred=base;
     else{pred.assign(t.rain.size(),0.);const bool lstm=methodIsRecurrent(method),res=methodIsHybrid(method);
-        for(int seed:opt.seeds){auto one=trainDailyNetwork(lstm,res,seed,t.rain,t.doy,t.q,fit,base,opt.epochsOverride);for(size_t i=0;i<pred.size();++i)pred[i]+=one[i]/opt.seeds.size();r.perSeed.push_back(std::move(one));}}
+        if(opt.seeds.empty())throw std::invalid_argument("At least one seed is required");
+        if(!opt.checkpointDirectory.empty()){if(!std::filesystem::create_directories(opt.checkpointDirectory))throw std::runtime_error("Refusing existing daily checkpoint directory");}
+        DailyNetworkBinding binding;binding.fitEndYear=fitEndYear;binding.physics=r.parameters;
+        for(int seed:opt.seeds){const auto exportPath=opt.checkpointDirectory.empty()?std::string():opt.checkpointDirectory+"/seed"+std::to_string(seed)+".pt";auto one=trainDailyNetwork(lstm,res,seed,t.rain,t.doy,t.q,fit,base,opt.epochsOverride,exportPath,binding);for(size_t i=0;i<pred.size();++i)pred[i]+=one[i]/opt.seeds.size();r.perSeed.push_back(std::move(one));}}
     r.run.prediction=pred;std::vector<double> o,p;std::map<int,std::pair<std::vector<double>,std::vector<double>>> by;
     for(size_t i=0;i<t.rain.size();++i)if(t.year[i]>=scoreStartYear&&t.year[i]<=scoreEndYear&&std::isfinite(t.q[i])){o.push_back(t.q[i]);p.push_back(pred[i]);by[t.year[i]].first.push_back(t.q[i]);by[t.year[i]].second.push_back(pred[i]);}
     if(o.empty())throw std::invalid_argument("No observed flow in the scoring years.");
