@@ -171,7 +171,8 @@ inline std::vector<double> trainDailyNetwork(bool lstm,bool residual,int seed,co
     if(!exportPath.empty()){auto b=binding;b.lstm=lstm;b.residual=residual;b.seed=seed;b.epochs=epochs;saveDailyNetworkBundle(exportPath,net,DailyNetworkScalers{mu,sd,rm,rs,qm,qs},b);}
     net.eval();torch::NoGradGuard g;std::vector<double> out(n,std::nan(""));
     std::vector<int> all;for(int i=kSpinUpDays;i<n;++i)all.push_back(i);
-    for(size_t s=0;s<all.size();s+=512){std::vector<int> chunk(all.begin()+s,all.begin()+std::min(all.size(),s+512));auto pred=net.forward(build(chunk));if(!torch::isfinite(pred).all().item<bool>())throw std::runtime_error("Nonfinite daily raw predictions");
+    for(size_t s=0;s<all.size();s+=512){std::vector<int> chunk(all.begin()+s,all.begin()+std::min(all.size(),s+512));const auto features=build(chunk);if(!torch::isfinite(features).all().item<bool>())throw std::runtime_error("Nonfinite daily inference features");   // saturating LSTM gates can turn an infinite input into a finite output
+        auto pred=net.forward(features);if(!torch::isfinite(pred).all().item<bool>())throw std::runtime_error("Nonfinite daily raw predictions");
         for(size_t r=0;r<chunk.size();++r){const double v=reconstructDailyPrediction(pred[r].item<float>(),residual?baselineMmH[chunk[r]]:0.,qm,qs);out[chunk[r]]=v;}}
     return out;
 }
