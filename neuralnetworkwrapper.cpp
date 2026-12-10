@@ -1,4 +1,4 @@
-#include "Hydro/models/physics_batch.h"
+#include "physics_batch.h"
 // NeuralNetworkWrapper.cpp
 #include "neuralnetworkwrapper.h"
 #include <stdexcept>

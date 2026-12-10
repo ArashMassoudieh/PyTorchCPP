@@ -117,3 +117,8 @@ Hydro/experiments/**/_*/
 
 # Local forecast acceptance binaries and generated dispatch configurations.
 /build-hf-*/
+
+# Retained local artifacts after HydroPINN moved to its own repository.
+/Hydro/generated/
+/Hydro/experiments/gistohq_sligo/generated_physics/
+/build-migration-check/
