@@ -24,28 +24,17 @@ ProcessedData DataPreprocessor::loadAndPreprocess(const QString& filePath, bool 
     
     // Read CSV file
     torch::Tensor data = readCSV(filePath);
-    qDebug() << "Data shape:" << data.sizes();
+    qDebug() << "Data shape:" << QString::fromStdString(c10::str(data.sizes()));
     
-    // Separate features (all columns except last) and target (last column)
-    auto X = data.index({torch::indexing::Slice(), 
-                         torch::indexing::Slice(torch::indexing::None, -1)});
-    auto y = data.index({torch::indexing::Slice(), -1}).unsqueeze(1);
-    
-    // Normalize features and target separately
-    auto [XNormalized, meanX, stdX] = normalize(X);
-    auto [yNormalized, meanY, stdY] = normalize(y);
-    
-    // Combine normalized data for sequence creation
-    auto dataNormalized = torch::cat({XNormalized, yNormalized}, 1);
-    
-    // Create sequences
-    auto [XSeq, ySeq] = createSequences(dataNormalized);
-    qDebug() << "Sequence shapes - X:" << XSeq.sizes() << "y:" << ySeq.sizes();
+    // Build chronological raw windows before fitting any preprocessing statistics.
+    auto [XSeq, ySeq] = createSequences(data);
+    qDebug() << "Sequence shapes - X:" << QString::fromStdString(c10::str(XSeq.sizes())) << "y:" << QString::fromStdString(c10::str(ySeq.sizes()));
     
     // Split into train and test
     int64_t numSamples = XSeq.size(0);
     int64_t numTest = static_cast<int64_t>(numSamples * testSize_);
     int64_t numTrain = numSamples - numTest;
+    TORCH_CHECK(numTrain > 0 && numTest > 0, "Both training and testing need samples");
     
     torch::Tensor XTrain, XTest, yTrain, yTest;
     std::vector<int> trainTestMask(numSamples);
@@ -100,6 +89,21 @@ ProcessedData DataPreprocessor::loadAndPreprocess(const QString& filePath, bool 
         }
     }
     
+    // Fit scalers only on selected training windows/targets, never evaluation values.
+    auto meanX = XTrain.mean(std::vector<int64_t>{0, 1});
+    auto stdX = XTrain.std(std::vector<int64_t>{0, 1}, false);
+    stdX = torch::where(stdX < 1e-8, torch::ones_like(stdX), stdX);
+    auto meanY = yTrain.mean();
+    auto stdY = yTrain.std(false);
+    stdY = torch::where(stdY < 1e-8, torch::ones_like(stdY), stdY);
+    XTrain = (XTrain - meanX) / stdX;
+    XTest = (XTest - meanX) / stdX;
+    XSeq = (XSeq - meanX) / stdX;
+    yTrain = (yTrain - meanY) / stdY;
+    yTest = (yTest - meanY) / stdY;
+    ySeq = (ySeq - meanY) / stdY;
+    TORCH_CHECK(torch::isfinite(XSeq).all().item<bool>() && torch::isfinite(ySeq).all().item<bool>(), "Nonfinite normalized data");
+
     qDebug() << "Training samples:" << numTrain;
     qDebug() << "Testing samples:" << numTest;
     
@@ -134,28 +138,31 @@ torch::Tensor DataPreprocessor::readCSV(const QString& filePath) {
         in.readLine();
     }
     
+    int lineNumber = 1;
     // Read data lines
     while (!in.atEnd()) {
         QString line = in.readLine();
+        ++lineNumber;
+        if (line.trimmed().isEmpty()) continue;
         QStringList fields = line.split(',');
         
         std::vector<double> row;
         for (const QString& field : fields) {
             bool ok;
             double value = field.trimmed().toDouble(&ok);
-            if (ok) {
-                row.push_back(value);
-            }
+            if (!ok || !std::isfinite(value)) throw std::runtime_error("Invalid numeric CSV field at line " + std::to_string(lineNumber));
+            row.push_back(value);
         }
         
-        if (!row.empty()) {
-            dataVec.push_back(row);
-        }
+        if (row.size()<2 || (!dataVec.empty() && row.size()!=dataVec.front().size()))
+            throw std::runtime_error("CSV must have consistent feature and target columns");
+        dataVec.push_back(row);
     }
     
     file.close();
     
     // Convert to tensor
+    if (dataVec.empty()) throw std::runtime_error("CSV has no numeric rows");
     int64_t numRows = dataVec.size();
     int64_t numCols = dataVec[0].size();
     
@@ -165,12 +172,15 @@ torch::Tensor DataPreprocessor::readCSV(const QString& filePath) {
         flatData.insert(flatData.end(), row.begin(), row.end());
     }
     
-    auto options = torch::TensorOptions().dtype(torch::kFloat32);
-    return torch::from_blob(flatData.data(), {numRows, numCols}, options).clone();
+    auto options = torch::TensorOptions().dtype(torch::kFloat64);
+    auto tensor = torch::from_blob(flatData.data(), {numRows, numCols}, options).to(torch::kFloat32);
+    TORCH_CHECK(torch::isfinite(tensor).all().item<bool>(), "CSV values overflow float32");
+    return tensor;
 }
 
 std::pair<torch::Tensor, torch::Tensor> 
 DataPreprocessor::createSequences(const torch::Tensor& data) {
+    TORCH_CHECK(data.size(0) > seqLength_, "CSV is shorter than the sequence window");
     int64_t numSamples = data.size(0) - seqLength_;
     int64_t numFeatures = data.size(1) - 1;  // Exclude target column
     

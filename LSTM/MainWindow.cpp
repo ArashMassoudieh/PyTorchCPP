@@ -20,6 +20,8 @@ MainWindow::MainWindow(QWidget* parent)
       dataLoaded_(false),
       modelTrained_(false) {
     
+    setupUI();
+
     // Check for CUDA availability
     if (torch::cuda::is_available()) {
         device_ = torch::Device(torch::kCUDA);
@@ -27,8 +29,6 @@ MainWindow::MainWindow(QWidget* parent)
     } else {
         logMessage("CUDA not available. Using CPU.");
     }
-    
-    setupUI();
     
     // Initialize components
     preprocessor_ = std::make_unique<DataPreprocessor>();
@@ -191,7 +191,7 @@ void MainWindow::onLoadData() {
         preprocessor_ = std::make_unique<DataPreprocessor>(
             seqLengthSpin_->value(), 0.2);
         
-        processedData_ = preprocessor_->loadAndPreprocess(fileName, true);
+        processedData_ = preprocessor_->loadAndPreprocess(fileName, false);
         
         logMessage(QString("Data loaded successfully!"));
         logMessage(QString("Training samples: %1").arg(processedData_.XTrain.size(0)));
@@ -228,7 +228,7 @@ void MainWindow::onTrain() {
         );
         
         logMessage(QString("Model created with %1 parameters")
-                  .arg(model_->getNumParameters()));
+                  .arg((*model_)->getNumParameters()));
         
         // Create trainer
         trainer_ = std::make_unique<ModelTrainer>(*model_, device_, this);

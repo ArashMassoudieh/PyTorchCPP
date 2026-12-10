@@ -60,7 +60,7 @@ bool EarlyStopping::operator()(double valLoss, std::shared_ptr<torch::nn::Module
     return earlyStop_;
 }
 
-torch::serialize::OutputArchive EarlyStopping::getBestModel() const {
+const torch::serialize::OutputArchive& EarlyStopping::getBestModel() const {
     if (bestModelState_) {
         return *bestModelState_;
     }

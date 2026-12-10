@@ -60,7 +60,7 @@ public:
      * @param randomSplit If true, use random train/test split; if false, sequential
      * @return ProcessedData structure containing all preprocessed tensors
      */
-    ProcessedData loadAndPreprocess(const QString& filePath, bool randomSplit = true);
+    ProcessedData loadAndPreprocess(const QString& filePath, bool randomSplit = false);
 
     /**
      * @brief Denormalize target values back to original scale

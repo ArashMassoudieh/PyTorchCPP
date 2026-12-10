@@ -26,14 +26,17 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
     qDebug() << "Batch size:" << batchSize;
     qDebug() << "Learning rate:" << learningRate;
     
+    if (batchSize <= 0 || numEpochs <= 0 || trainDataset.size().value_or(0)==0 || valDataset.size().value_or(0)==0)
+        throw std::invalid_argument("Positive epochs/batch size and nonempty datasets are required");
+
     // Create data loaders
     auto trainLoader = torch::data::make_data_loader(
-        trainDataset,
+        trainDataset.map(torch::data::transforms::Stack<>()),
         torch::data::DataLoaderOptions().batch_size(batchSize).drop_last(false)
     );
     
     auto valLoader = torch::data::make_data_loader(
-        valDataset,
+        valDataset.map(torch::data::transforms::Stack<>()),
         torch::data::DataLoaderOptions().batch_size(batchSize).drop_last(false)
     );
     
@@ -56,6 +59,7 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
         // ============ Training Phase ============
         model_->train();
         double epochTrainLoss = 0.0;
+        int64_t trainCount = 0;
         std::vector<double> trainPreds, trainActuals;
         
         for (auto& batch : *trainLoader) {
@@ -65,16 +69,17 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
             // Forward pass
             optimizer.zero_grad();
             auto outputs = model_->forward(data);
-            auto loss = criterion(outputs.squeeze(), targets);
+            auto loss = criterion(outputs.reshape({-1}), targets);
             
             // Backward pass
             loss.backward();
             optimizer.step();
             
             // Accumulate metrics
-            epochTrainLoss += loss.item<double>();
+            epochTrainLoss += loss.item<double>() * targets.numel();
+            trainCount += targets.numel();
             
-            auto outputsVec = outputs.squeeze().detach().cpu();
+            auto outputsVec = outputs.reshape({-1}).detach().cpu();
             auto targetsVec = targets.cpu();
             for (int i = 0; i < outputsVec.size(0); ++i) {
                 trainPreds.push_back(outputsVec[i].item<double>());
@@ -82,7 +87,7 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
             }
         }
         
-        double avgTrainLoss = epochTrainLoss / trainLoader->size().value();
+        double avgTrainLoss = epochTrainLoss / trainCount;
         
         // Calculate training R²
         auto trainPredsTensor = torch::tensor(trainPreds);
@@ -92,6 +97,7 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
         // ============ Validation Phase ============
         model_->eval();
         double epochValLoss = 0.0;
+        int64_t valCount = 0;
         std::vector<double> valPreds, valActuals;
         
         torch::NoGradGuard noGrad;
@@ -100,11 +106,12 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
             auto targets = batch.target.to(device_);
             
             auto outputs = model_->forward(data);
-            auto loss = criterion(outputs.squeeze(), targets);
+            auto loss = criterion(outputs.reshape({-1}), targets);
             
-            epochValLoss += loss.item<double>();
+            epochValLoss += loss.item<double>() * targets.numel();
+            valCount += targets.numel();
             
-            auto outputsVec = outputs.squeeze().cpu();
+            auto outputsVec = outputs.reshape({-1}).cpu();
             auto targetsVec = targets.cpu();
             for (int i = 0; i < outputsVec.size(0); ++i) {
                 valPreds.push_back(outputsVec[i].item<double>());
@@ -112,7 +119,7 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
             }
         }
         
-        double avgValLoss = epochValLoss / valLoader->size().value();
+        double avgValLoss = epochValLoss / valCount;
         
         // Calculate validation R²
         auto valPredsTensor = torch::tensor(valPreds);
@@ -137,10 +144,10 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
         }
         
         // Emit signal for GUI update
-        emit epochCompleted(epoch + 1, avgTrainLoss, avgValLoss, trainR2, valR2);
+        Q_EMIT epochCompleted(epoch + 1, avgTrainLoss, avgValLoss, trainR2, valR2);
         
         // Check early stopping
-        if (earlyStopping(avgValLoss, model_)) {
+        if (earlyStopping(avgValLoss, model_.ptr())) {
             qDebug() << "Early stopping triggered at epoch" << (epoch + 1);
             
             // Note: In the Python version we restore the best model
@@ -151,7 +158,7 @@ TrainingHistory ModelTrainer::train(TimeSeriesDataset& trainDataset,
         }
     }
     
-    emit trainingCompleted(true, "Training completed successfully");
+    Q_EMIT trainingCompleted(true, "Training completed successfully");
     
     return history;
 }

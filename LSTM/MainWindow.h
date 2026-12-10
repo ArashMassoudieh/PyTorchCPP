@@ -50,7 +50,7 @@ public:
      */
     ~MainWindow();
 
-private slots:
+private Q_SLOTS:
     /**
      * @brief Handle load data button click
      */
