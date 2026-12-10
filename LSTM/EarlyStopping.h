@@ -48,7 +48,7 @@ public:
      * @brief Get the best model state dict
      * @return OrderedDict containing best model parameters
      */
-    torch::serialize::OutputArchive getBestModel() const;
+    const torch::serialize::OutputArchive& getBestModel() const;
 
     /**
      * @brief Get the best validation loss achieved

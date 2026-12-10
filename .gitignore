@@ -122,3 +122,5 @@ Hydro/experiments/**/_*/
 /Hydro/generated/
 /Hydro/experiments/gistohq_sligo/generated_physics/
 /build-migration-check/
+/build-neuroforge-verified/
+/build-lstm-verified/

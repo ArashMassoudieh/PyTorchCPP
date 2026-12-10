@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-10",
+  "targets": {
+    "build-neuroforge-verified/NeuroForge": {
+      "sha256": "48916a0751ad94e640024a85947491aa645c9a523b4e85010557fca264cc348e",
+      "build": "PASS"
+    },
+    "build-neuroforge-verified/PyTorchCPP": {
+      "sha256": "48916a0751ad94e640024a85947491aa645c9a523b4e85010557fca264cc348e",
+      "build": "PASS"
+    },
+    "build-neuroforge-verified/torch_qt_test": {
+      "sha256": "d4899c7ef2e898b18e25df11d392fb372503c817c17066719f58b1813321801a",
+      "build": "PASS"
+    },
+    "build-lstm-verified/LSTMTimeSeriesPredictor": {
+      "sha256": "245e4fb97a9aff916226322ccca3778ccacd5f8e03aadf83d9b87e66518880d6",
+      "build": "PASS"
+    },
+    "build-lstm-verified/preprocessing_training_smoke": {
+      "sha256": "1df4aad2a6644637c722eb9fb75f4af3f66465e6cf9daac5c11b97247c70637d",
+      "build": "PASS"
+    }
+  },
+  "startup_checks": [
+    "NeuroForge",
+    "PyTorchCPP",
+    "LSTMTimeSeriesPredictor"
+  ],
+  "legacy_training_example_executed": false,
+  "fabricated_smoke_epochs": 2,
+  "research_fits": 0,
+  "manuscript_changed": false,
+  "source_files": {
+    "LSTM/ResultsPlotter.cpp": "c047e3a215c3ec25abc16a7faee98b34b03b3ce0e14a860d94f5dc20a382da52",
+    "LSTM/MainWindow.cpp": "50e6eb405f9017505682763d907e28c7408a25d52bdfc37e65192f8da85c653d",
+    "LSTM/EarlyStopping.cpp": "fa643c651839434a364564fb03b40c7f3600515e05762f8e1b5c052d0486f39b",
+    "LSTM/TimeSeriesDataset.cpp": "1d950112f29caa7e7222a53f4733e0fb217366f74ff8409b84ce746f075f9e60",
+    "LSTM/main.cpp": "5f47ca86a669e6da9ecd6fe0bc6d0acd33660fb5ef1a29e9f4129619841efc07",
+    "LSTM/DataPreprocessor.cpp": "5abd06095e03454b9f690196e11b8296ca79a7b7654244cdd1cdbe496ea0be28",
+    "LSTM/LSTMModel.cpp": "25220eb1ab934b28b0322c2ed8332bf0031015292df7b76ee816dfec1c7c7a20",
+    "LSTM/ModelTrainer.cpp": "ea2a87c8e4b037663e5916fa051bdd7ce93894845b09fb00edc660ca231af123",
+    "LSTM/ResultsPlotter.h": "b3e254c6f1746aa886d540cf1cd123c3ddfc5e451817d0c4c2143d715c9caeac",
+    "LSTM/EarlyStopping.h": "e3024f81d6aed12fd25189500c6692ed1dd013db45857d6b1d68d52ea3a1d925",
+    "LSTM/DataPreprocessor.h": "86a64926867a86a89316a49cda1ea3acdf5959b5a17cc17088a7028229cacfe8",
+    "LSTM/ModelTrainer.h": "0734e944ad8dcf7f8d8490823697a1aaec2dfdf3bea216868c33a534d399ab19",
+    "LSTM/MainWindow.h": "b6e1dace3096db57ead851ad5734ccae5cfc95bec2d442d5c3241579a515d376",
+    "LSTM/LSTMModel.h": "575ea2e9e554e3c61ca30ff96ec85487170500a3530483351b0d20bf3cbf15d1",
+    "LSTM/TimeSeriesDataset.h": "c423d244a7219a187dc61096ec15dd59253980676a511bc42e8e7a25ab56b8ab",
+    "ProgressWindow.h": "2b0b49cf335c94e3ca0cb468c11a6b6f8f9ac8052d3c9b57114922a86f4f17fc",
+    "chartviewer.h": "2013cd4c5a15766b593d57ff18c0dd090e96cb30c10fab6344de323fade31cfd",
+    "PyTorchCPP.pro": "1b2d7438cb863be3b03c7e41e9c803d70fddfd30e87a336b4a6da105fb570d81",
+    "PyTorchCPPTest.pro": "1502bed7f8f53ff59997b1fa93f2d203bb35a394e90655bc0de7e395616bf357"
+  }
+}

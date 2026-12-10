@@ -92,7 +92,7 @@ public:
      */
     static double calculateR2(const torch::Tensor& yTrue, const torch::Tensor& yPred);
 
-signals:
+Q_SIGNALS:
     /**
      * @brief Signal emitted when epoch completes
      * 

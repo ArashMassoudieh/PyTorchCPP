@@ -36,10 +36,7 @@ int main(int argc, char *argv[]) {
     
     if (torch::cuda::is_available()) {
         qDebug() << "CUDA devices:" << torch::cuda::device_count();
-        for (int i = 0; i < torch::cuda::device_count(); ++i) {
-            auto props = torch::cuda::getDeviceProperties(i);
-            qDebug() << "  Device" << i << ":" << props.name;
-        }
+
     }
     qDebug() << "==============================================\n";
     

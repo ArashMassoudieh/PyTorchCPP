@@ -82,10 +82,10 @@ make -j"$(nproc)"
 ./NeuroForge
 ```
 
-### Minimal PyTorchCPP target
+### PyTorchCPP compatibility target
 
-`PyTorchCPP.pro` is a smaller qmake target that currently builds the main Qt
-entry point and is useful for validating LibTorch/Qt discovery.
+`PyTorchCPP.pro` builds the same main Qt application using the complete
+NeuroForge dependency list.
 
 ```bash
 mkdir -p build-pytorchcpp
@@ -93,6 +93,20 @@ cd build-pytorchcpp
 qmake ../PyTorchCPP.pro LIBTORCH_PATH=/path/to/libtorch
 make -j"$(nproc)"
 ```
+
+### LSTM Time Series Predictor
+
+```bash
+mkdir -p build-lstm
+cd build-lstm
+qmake ../LSTM/LSTM.pro LIBTORCH_PATH=/path/to/libtorch TORCH_CXX11_ABI=1
+make -j2
+./LSTMTimeSeriesPredictor
+```
+
+`PyTorchCPP.pro` is a compatibility build of the NeuroForge application.
+`PyTorchCPPTest.pro` builds the legacy training example; building it is not a
+regression test, and running it starts its own training workload.
 
 ## Running a quick NeuroForge workflow
 
@@ -134,3 +148,10 @@ Qt/LibTorch training workflow intact.
 
 Regenerate NeuroForge/shared API documentation after relevant header changes.
 HydroPINN documentation is maintained in its standalone repository.
+
+## Migration and verification
+
+See [HydroPINN migration verification](docs/HYDROPINN_MIGRATION_VERIFICATION.md)
+for the checked builds, synthetic regression and remaining coverage limits.
+The separate LSTM example displays coefficient-of-determination R²
+(`1 - SSE/SST`), not the squared Pearson correlation used in the HydroPINN paper.
